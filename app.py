@@ -191,13 +191,15 @@ def latex_to_omml_element(latex_str):
 # ==========================================================
 EMOJI_FONT_CSS = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
 
-
 def _wrap_emoji_color_html(text):
-    """Bọc các emoji bằng font màu để khi dán sang Word không bị biến thành đen trắng."""
     out = []
     for ch in text:
         if ord(ch) > 0x2600:
-            out.append(f'<span style="font-family:{EMOJI_FONT_CSS};">{ch}</span>')
+            out.append(
+                f'<span style="font-family:{EMOJI_FONT_CSS};'
+                f'mso-ascii-font-family:\'Segoe UI Emoji\';'
+                f'mso-hansi-font-family:\'Segoe UI Emoji\';">{ch}</span>'
+            )
         else:
             out.append(html.escape(ch))
     return "".join(out)

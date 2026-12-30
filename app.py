@@ -9,7 +9,8 @@ from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from pypdf import PdfReader
 from bs4 import BeautifulSoup, NavigableString
-
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 # Hỗ trợ chuyển LaTeX -> Word Equation (OMML)
 try:
     import latex2mathml.converter
@@ -446,12 +447,93 @@ def build_html_from_docx_bytes(docx_bytes):
     return "\n".join(html_parts)
 
 
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
+
+def apply_standard_paragraph_format(paragraph):
+    """Ép XML: Times New Roman 13, giãn dòng đơn (line=240, lineRule=auto), không space before/after, không thụt lề kể cả bullets."""
+    fmt = paragraph.paragraph_format
+    fmt.line_spacing = 1.0
+    fmt.space_before = Pt(0)
+    fmt.space_after = Pt(0)
+    fmt.left_indent = Pt(0)
+    fmt.right_indent = Pt(0)
+    fmt.first_line_indent = Pt(0)
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+
+    pPr = paragraph._p.get_or_add_pPr()
+    # Ghi đè trực tiếp w:spacing để Word không kế thừa spaceBefore/spaceAfter từ style gốc
+    for tag in ("w:spacing", "w:ind"):
+        old = pPr.find(qn(tag))
+        if old is not None:
+            pPr.remove(old)
+    spacing = OxmlElement("w:spacing")
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:after"), "0")
+    spacing.set(qn("w:line"), "240")       # 240 = Single (1.0)
+    spacing.set(qn("w:lineRule"), "auto")
+    pPr.append(spacing)
+
+    ind = OxmlElement("w:ind")
+    ind.set(qn("w:left"), "0")
+    ind.set(qn("w:right"), "0")
+    ind.set(qn("w:firstLine"), "0")
+    ind.set(qn("w:hanging"), "0")
+    pPr.append(ind)
+
+
+def _omml_to_unicode_text(omml_elem):
+    """Trích xuất văn bản bên trong Word Equation (m:oMath) sang chuỗi Unicode đơn giản."""
+    parts = []
+    for node in omml_elem.iter():
+        if node.tag == f"{{{M_NS}}}t" and node.text:
+            parts.append(node.text)
+    return "".join(parts).strip()
+
+
+def _paragraph_has_bullet(p):
+    """Kiểm tra paragraph có phải bullet/numbering gốc của Word (w:numPr) hay không."""
+    pPr = p._p.find(qn("w:pPr"))
+    return pPr is not None and pPr.find(qn("w:numPr")) is not None
+
+
+def _convert_bullet_to_plain_text(p):
+    """Bỏ w:numPr (tránh khoảng tab stop rộng của Word) và chèn trực tiếp '• ' ở đầu dòng."""
+    pPr = p._p.find(qn("w:pPr"))
+    if pPr is not None:
+        numPr = pPr.find(qn("w:numPr"))
+        if numPr is not None:
+            pPr.remove(numPr)
+    first_text = p.text.lstrip()
+    if not first_text.startswith(("•", "-", "*")):
+        bullet_r = p.add_run("• ")
+        apply_standard_run_font(bullet_r)
+        # Đưa '• ' lên ngay sau w:pPr (đầu paragraph)
+        p._p.insert(1 if pPr is not None else 0, bullet_r._r)
+
+
 def format_docx_preserve_styles(file_bytes, mode="unicode"):
-    """Chuẩn hóa file .docx, giữ nguyên đậm/nghiêng/gạch chân/hoa/thường & Equation gốc."""
+    """Chuẩn hóa file .docx: ép dòng đơn, đổi bullet tự động thành '• ', hỗ trợ tách bản Unicode & Equation."""
     doc = Document(io.BytesIO(file_bytes))
 
     def process_paragraph(p):
+        is_bullet = _paragraph_has_bullet(p)
+        if is_bullet:
+            _convert_bullet_to_plain_text(p)
         apply_standard_paragraph_format(p)
+
+        # Nếu là bản Unicode: chuyển mọi m:oMath (Word Equation có sẵn) thành văn bản Unicode
+        if mode == "unicode":
+            for tag_name in (f"{{{M_NS}}}oMathPara", f"{{{M_NS}}}oMath"):
+                for om in list(p._p.findall(tag_name)):
+                    uni_txt = _omml_to_unicode_text(om)
+                    r = p.add_run(uni_txt)
+                    apply_standard_run_font(r)
+                    om.getparent().replace(om, r._r)
+
         if not p.runs:
             return
         run_specs = [(r.text, r.bold, r.italic, r.underline) for r in p.runs]

@@ -7,11 +7,12 @@ import streamlit.components.v1 as components
 from docx import Document
 from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from pypdf import PdfReader
-from bs4 import BeautifulSoup, NavigableString, Comment
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-# Hỗ trợ chuyển LaTeX -> Word Equation (OMML)
+from pypdf import PdfReader
+from bs4 import BeautifulSoup, NavigableString, Comment
+
+# Hỗ trợ chuyển LaTeX -> Word Equation (OMML) & duyệt XML công thức
 try:
     import latex2mathml.converter
     from lxml import etree
@@ -51,7 +52,7 @@ def full_unicode_transform(text, style):
         return text
     latin = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     bold = "𝐀𝐁𝐂𝐃𝐄𝐅𝐆𝐇𝐈𝐉𝐊𝐋𝐌𝐍𝐎𝐏𝐐𝐑𝐒𝐓𝐔𝐕𝐖𝐗𝐘𝐙𝐚𝐛𝐜𝐝𝐞𝐟𝐠𝐡𝐢𝐣𝐤𝐥𝐦𝐧𝐨𝐩𝐪𝐫𝐬𝐭𝐮𝐯𝐰𝐱𝐲𝐳𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗"
-    italic = "𝘈𝘉𝘊𝘋𝘌𝘍𝘎𝘏𝘐𝘑𝘒𝘓𝘔𝘕𝘖𝘗𝘘𝘙𝘚𝘛𝘜𝘝𝘞𝘟𝘠𝘡𝘢𝘣𝘤𝘥𝘦𝘧𝘨𝘩𝘪𝘫𝘬𝘭𝘮𝘯𝘰𝘱𝘲𝘳𝘴𝘵𝘶𝘷𝘸𝑥𝘺𝘻0123456789"
+    italic = "𝘈𝘉𝘊𝘋𝘌𝘍𝘎𝘏𝘐𝘑𝘒𝘓𝘔𝘕𝘖𝘗𝘘𝘙𝘚𝘛𝘜𝘝𝘞𝘟𝘠𝘡𝘢𝘣𝘤𝘥𝘦𝘧𝘨𝘩𝘪𝘫𝘬𝘭𝘮𝘯𝘰𝘱𝘲𝘳𝘵𝘶𝘷𝘸𝑥𝘺𝘻0123456789"
 
     if style == "In đậm":
         mapping = bold
@@ -236,7 +237,11 @@ def _omml_node_to_unicode(node):
     if tag == "t":
         return node.text or ""
     if tag == "r":
-        return "".join(_omml_node_to_unicode(c) for c in node if isinstance(c.tag, str) and etree.QName(c).localname == "t")
+        return "".join(
+            _omml_node_to_unicode(c)
+            for c in node
+            if isinstance(c.tag, str) and etree.QName(c).localname == "t"
+        )
     if tag in ("oMathPara", "oMath", "e", "mrow"):
         return "".join(_omml_node_to_unicode(c) for c in node)
     if tag == "f":
@@ -300,10 +305,17 @@ def _extract_and_stash_omml(raw_html):
     counter = [0]
 
     def _stash(xml_snippet):
-        m = re.search(r"(<m:oMathPara[\s\S]*?</m:oMathPara>|<m:oMath[\s\S]*?</m:oMath>)", xml_snippet, re.IGNORECASE)
+        m = re.search(
+            r"(<m:oMathPara[\s\S]*?</m:oMathPara>|<m:oMath[\s\S]*?</m:oMath>)",
+            xml_snippet,
+            re.IGNORECASE,
+        )
         if not m:
             return ""
         raw_omml = m.group(1)
+        if not HAS_OMML:
+            txt = "".join(re.findall(r"<m:t[^>]*>(.*?)</m:t>", raw_omml, re.DOTALL))
+            return f" {txt} "
         wrapped = (
             f'<root xmlns:m="{M_NS}" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
             f"{raw_omml}</root>"
@@ -627,7 +639,7 @@ def format_docx_preserve_styles(file_bytes, mode="unicode"):
             _convert_bullet_to_plain_text(p)
         apply_standard_paragraph_format(p)
 
-        if mode == "unicode":
+        if mode == "unicode" and HAS_OMML:
             for tag_name in (f"{{{M_NS}}}oMathPara", f"{{{M_NS}}}oMath"):
                 for om in list(p._p.findall(tag_name)):
                     uni_txt = _omml_node_to_unicode(om)
@@ -672,6 +684,63 @@ def extract_text_from_pdf(file_bytes):
             pages.append(t)
     return "\n".join(pages)
 
+
+# ==========================================================
+# GIAO DIỆN 2 TAB
+# ==========================================================
+tab1, tab2 = st.tabs(["🔤 Đổi Font Tiếng Việt", "📄 Định dạng văn bản"])
+
+# -------------------- TAB 1 --------------------
+with tab1:
+    example_text = "Ngày 06/5/2026 họp Chuyển đổi số tại Phòng Hội thảo"
+    if st.button(f"✨ Dùng thử nhanh: {example_text}"):
+        st.session_state["main_input"] = example_text
+
+    input_text = st.text_area("📌 Nhập nội dung", height=120, key="main_input")
+    style = st.radio("🎨 Chọn kiểu chữ", ["Chữ thường", "In đậm", "In nghiêng", "Gạch chân"], horizontal=True)
+
+    if input_text:
+        output_html = transform_text(input_text, style)
+        copy_val = full_unicode_transform(input_text, style).replace("'", "\\'").replace("\n", "\\n")
+
+        st.markdown("### ✅ Kết quả")
+
+        custom_html = f"""
+        <div id="wrapper" style="border: 1px solid #ddd; border-radius: 5px; padding: 10px; background-color: #f9f9f9;">
+            <div id="content" style="font-size: inherit; font-family: sans-serif; color: #31333F; margin-bottom: 10px;">
+                {output_html}
+            </div>
+            <button onclick="copyAll()" style="cursor:pointer; background-color:#4CAF50; color:white; border:none; padding:5px 12px; border-radius:4px; font-size: 14px;">
+                📋 Nhấn để Copy (Dán được Fanpage/Zalo/Word)
+            </button>
+        </div>
+        <script>
+        function copyAll() {{
+            const text = `{copy_val}`;
+            navigator.clipboard.writeText(text).then(() => {{
+                event.target.innerText = "✅ Đã copy xong!";
+                setTimeout(() => {{ event.target.innerText = "📋 Nhấn để Copy (Dán được Fanpage/Zalo/Word)"; }}, 2000);
+            }});
+        }}
+        </script>
+        """
+        components.html(custom_html, height=100)
+
+    st.write("---")
+    st.write("💡 **Emoji chọn lọc (nhấn/chọn vào để Copy):**")
+
+    tabs_emo = st.tabs(list(EMOJI_GROUPS.keys()))
+    for i, tab in enumerate(tabs_emo):
+        group_name = list(EMOJI_GROUPS.keys())[i]
+        with tab:
+            cols = st.columns(10)
+            for idx, emoji in enumerate(EMOJI_GROUPS[group_name]):
+                with cols[idx % 10]:
+                    components.html(f"""
+                        <button onclick="navigator.clipboard.writeText('{emoji}')" style="font-size:20px; border:none; background:none; cursor:pointer; width:100%; height:100%;">
+                            {emoji}
+                        </button>
+                    """, height=40)
 
 # -------------------- TAB 2 --------------------
 with tab2:
@@ -797,9 +866,6 @@ with tab2:
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 use_container_width=True
             )
-
-        if not HAS_OMML:
-            st.info("Để bản Equation chuyển đổi đầy đủ mã LaTeX sang Word Equation, hãy cài thêm: `pip install latex2mathml lxml` (và thêm `latex2mathml`, `lxml` vào `requirements.txt`).")
 
 # ==========================================================
 # BẢN QUYỀN (CUỐI TRANG)

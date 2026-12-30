@@ -190,10 +190,12 @@ def latex_to_omml_element(latex_str):
 
 # ==========================================================
 # ==========================================================
+# ==========================================================
 # HÀM HỖ TRỢ CHO TAB 2 (RICH TEXT + ĐỊNH DẠNG CHUẨN WORD)
 # ==========================================================
 M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 EMOJI_FONT_CSS = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
+_OMML_STORE = {}
 
 
 def _wrap_emoji_color_html(text):
@@ -229,41 +231,119 @@ def _parse_inline_markdown(text):
     return tokens or [("", False, False, False)]
 
 
-def _clean_word_equation_html(raw_html):
-    """Lọc rác XML của MS Word nhưng giữ lại toàn bộ văn bản và ký hiệu toán trong <m:oMath>."""
-    def _extract_math_text(match):
-        inner = match.group(1)
-        texts = re.findall(r"<m:t[^>]*>(.*?)</m:t>", inner, flags=re.DOTALL)
-        if texts:
-            return " " + "".join(texts).strip() + " "
-        # Dự phòng: nếu không có thẻ <m:t>, loại bỏ thẻ XML và giữ lại text bên trong
-        fallback = re.sub(r"<[^>]+>", "", inner)
-        return " " + re.sub(r"\s+", " ", fallback).strip() + " "
+def _omml_node_to_unicode(node):
+    """Duyệt cây XML <m:oMath> bằng lxml để chuyển sang Unicode chuẩn xác."""
+    tag = etree.QName(node).localname if isinstance(node.tag, str) else ""
 
-    # 1. Xử lý khối conditional comment chuẩn <!--[if gte msEquation ...]> ... <![endif]-->
+    if tag == "t":
+        return node.text or ""
+    if tag == "r":
+        return "".join(_omml_node_to_unicode(c) for c in node if isinstance(c.tag, str) and etree.QName(c).localname == "t")
+    if tag in ("oMathPara", "oMath", "e", "mrow"):
+        return "".join(_omml_node_to_unicode(c) for c in node)
+    if tag == "f":
+        num = node.find(f"{{{M_NS}}}num")
+        den = node.find(f"{{{M_NS}}}den")
+        n_txt = _omml_node_to_unicode(num) if num is not None else ""
+        d_txt = _omml_node_to_unicode(den) if den is not None else ""
+        return f"({n_txt})/({d_txt})"
+    if tag == "sSup":
+        e = node.find(f"{{{M_NS}}}e")
+        sup = node.find(f"{{{M_NS}}}sup")
+        e_txt = _omml_node_to_unicode(e) if e is not None else ""
+        s_txt = _omml_node_to_unicode(sup) if sup is not None else ""
+        return e_txt + s_txt.translate(SUP_MAP)
+    if tag == "sSub":
+        e = node.find(f"{{{M_NS}}}e")
+        sub = node.find(f"{{{M_NS}}}sub")
+        e_txt = _omml_node_to_unicode(e) if e is not None else ""
+        s_txt = _omml_node_to_unicode(sub) if sub is not None else ""
+        return e_txt + s_txt.translate(SUB_MAP)
+    if tag == "sSubSup":
+        e = node.find(f"{{{M_NS}}}e")
+        sub = node.find(f"{{{M_NS}}}sub")
+        sup = node.find(f"{{{M_NS}}}sup")
+        e_txt = _omml_node_to_unicode(e) if e is not None else ""
+        sb_txt = _omml_node_to_unicode(sub) if sub is not None else ""
+        sp_txt = _omml_node_to_unicode(sup) if sup is not None else ""
+        return e_txt + sb_txt.translate(SUB_MAP) + sp_txt.translate(SUP_MAP)
+    if tag == "nary":
+        pr = node.find(f"{{{M_NS}}}naryPr")
+        sym = "∑"
+        if pr is not None:
+            ch = pr.find(f"{{{M_NS}}}chr")
+            if ch is not None and ch.get(f"{{{M_NS}}}val"):
+                sym = ch.get(f"{{{M_NS}}}val")
+        sub = node.find(f"{{{M_NS}}}sub")
+        sup = node.find(f"{{{M_NS}}}sup")
+        e = node.find(f"{{{M_NS}}}e")
+        sb_txt = _omml_node_to_unicode(sub) if sub is not None else ""
+        sp_txt = _omml_node_to_unicode(sup) if sup is not None else ""
+        e_txt = _omml_node_to_unicode(e) if e is not None else ""
+        res = sym
+        if sb_txt:
+            res += sb_txt.translate(SUB_MAP)
+        if sp_txt:
+            res += sp_txt.translate(SUP_MAP)
+        return f"{res} {e_txt}".strip()
+    if tag == "rad":
+        e = node.find(f"{{{M_NS}}}e")
+        e_txt = _omml_node_to_unicode(e) if e is not None else ""
+        return f"√({e_txt})"
+    if tag in ("num", "den", "sub", "sup"):
+        return "".join(_omml_node_to_unicode(c) for c in node)
+    return "".join(_omml_node_to_unicode(c) for c in node)
+
+
+def _extract_and_stash_omml(raw_html):
+    """Tách mọi <m:oMath>/<m:oMathPara> ra kho tạm, thay bằng token @@OMML_i@@."""
+    global _OMML_STORE
+    _OMML_STORE = {}
+    counter = [0]
+
+    def _stash(xml_snippet):
+        m = re.search(r"(<m:oMathPara[\s\S]*?</m:oMathPara>|<m:oMath[\s\S]*?</m:oMath>)", xml_snippet, re.IGNORECASE)
+        if not m:
+            return ""
+        raw_omml = m.group(1)
+        wrapped = (
+            f'<root xmlns:m="{M_NS}" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"{raw_omml}</root>"
+        )
+        try:
+            root = etree.fromstring(wrapped.encode("utf-8"))
+            math_elem = root[0]
+            if etree.QName(math_elem).localname == "oMathPara":
+                inner = math_elem.find(f"{{{M_NS}}}oMath")
+                if inner is not None:
+                    math_elem = inner
+            token = f"@@OMML_{counter[0]}@@"
+            _OMML_STORE[token] = math_elem
+            counter[0] += 1
+            return f" {token} "
+        except Exception:
+            txt = "".join(re.findall(r"<m:t[^>]*>(.*?)</m:t>", raw_omml, re.DOTALL))
+            return f" {txt} "
+
     cleaned = re.sub(
-        r"<!--\[if\s+gte\s+msEquation[^\]]*\]>(.*?)<!\[endif\]-->",
-        _extract_math_text,
+        r"<!--\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)<!\[endif\]-->",
+        lambda m: _stash(m.group(1)),
         raw_html,
-        flags=re.DOTALL | re.IGNORECASE,
+        flags=re.IGNORECASE,
     )
-    # 2. Xử lý khối thiếu <!-- -->: [if gte msEquation ...]> ... <![endif]
     cleaned = re.sub(
-        r"\[if\s+gte\s+msEquation[^\]]*\]>(.*?)(?:<!\[endif\]|\[endif\])",
-        _extract_math_text,
+        r"\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)(?:<!\[endif\]|\[endif\])",
+        lambda m: _stash(m.group(1)),
         cleaned,
-        flags=re.DOTALL | re.IGNORECASE,
+        flags=re.IGNORECASE,
     )
-    # 3. Nếu còn thẻ <m:oMath> trần ngoài comment, trích text trước khi xóa thẻ <m:...>
     cleaned = re.sub(
-        r"<m:oMathPara[^>]*>(.*?)</m:oMathPara>|<m:oMath[^>]*>(.*?)</m:oMath>",
-        lambda m: _extract_math_text(type("M", (), {"group": lambda self, i: m.group(1) or m.group(2) or ""})()),
+        r"(<m:oMathPara[\s\S]*?</m:oMathPara>|<m:oMath[\s\S]*?</m:oMath>)",
+        lambda m: _stash(m.group(1)),
         cleaned,
-        flags=re.DOTALL | re.IGNORECASE,
+        flags=re.IGNORECASE,
     )
-    # 4. Xóa các thẻ <m:...> và comment HTML còn sót
-    cleaned = re.sub(r"</?m:[^>]+>", "", cleaned)
-    cleaned = re.sub(r"<!--.*?-->", "", cleaned, flags=re.DOTALL)
+    cleaned = re.sub(r"<!--[\s\S]*?-->", "", cleaned)
     return cleaned
 
 
@@ -335,12 +415,33 @@ def _write_mixed_text_to_paragraph(p, text, mode="unicode", bold=None, italic=No
         apply_standard_run_font(r, bold=bold, italic=italic, underline=underline)
 
 
-def _omml_to_unicode_text(omml_elem):
-    parts = []
-    for node in omml_elem.iter():
-        if node.tag == f"{{{M_NS}}}t" and node.text:
-            parts.append(node.text)
-    return "".join(parts).strip()
+def _write_text_with_omml_tokens(p, text, mode="unicode", bold=None, italic=None, underline=None):
+    parts = re.split(r"(@@OMML_\d+@@)", text)
+    for part in parts:
+        if not part:
+            continue
+        if part in _OMML_STORE:
+            omml_elem = _OMML_STORE[part]
+            if mode == "equation":
+                p._p.append(etree.fromstring(etree.tostring(omml_elem)))
+            else:
+                uni_txt = _omml_node_to_unicode(omml_elem)
+                r = p.add_run(uni_txt)
+                apply_standard_run_font(r, bold=bold, italic=italic, underline=underline)
+        else:
+            if "**" in part or "__" in part:
+                for seg, mb, mit, mul in _parse_inline_markdown(part):
+                    _write_mixed_text_to_paragraph(
+                        p, seg, mode=mode,
+                        bold=(bold or mb) or None,
+                        italic=(italic or mit) or None,
+                        underline=(underline or mul) or None,
+                    )
+            else:
+                _write_mixed_text_to_paragraph(
+                    p, part, mode=mode,
+                    bold=bold, italic=italic, underline=underline,
+                )
 
 
 def _paragraph_has_bullet(p):
@@ -365,7 +466,6 @@ def _extract_runs_from_html_node(node, bold=False, italic=False, underline=False
     runs = []
     if isinstance(node, NavigableString):
         txt = str(node)
-        # Gộp toàn bộ xuống dòng, tab và nhiều khoảng trắng liên tiếp thành 1 dấu cách đơn
         txt = re.sub(r"[\r\n\t\xa0]+", " ", txt)
         txt = re.sub(r" {2,}", " ", txt)
         if txt:
@@ -388,7 +488,7 @@ def _extract_runs_from_html_node(node, bold=False, italic=False, underline=False
 
 
 def create_formatted_docx_from_rich_html(rich_html, mode="unicode"):
-    rich_html = _clean_word_equation_html(rich_html)
+    rich_html = _extract_and_stash_omml(rich_html)
     soup = BeautifulSoup(rich_html, "html.parser")
     for c in soup.find_all(string=lambda text: isinstance(text, Comment)):
         c.extract()
@@ -418,21 +518,12 @@ def create_formatted_docx_from_rich_html(rich_html, mode="unicode"):
                     bullet_run = p.add_run("• ")
                     apply_standard_run_font(bullet_run)
             for txt, b, it, ul in line_runs:
-                if "**" in txt or "__" in txt:
-                    for seg, mb, mit, mul in _parse_inline_markdown(txt):
-                        _write_mixed_text_to_paragraph(
-                            p, seg, mode=mode,
-                            bold=(b or mb) or None,
-                            italic=(it or mit) or None,
-                            underline=(ul or mul) or None,
-                        )
-                else:
-                    _write_mixed_text_to_paragraph(
-                        p, txt, mode=mode,
-                        bold=b or None,
-                        italic=it or None,
-                        underline=ul or None,
-                    )
+                _write_text_with_omml_tokens(
+                    p, txt, mode=mode,
+                    bold=b or None,
+                    italic=it or None,
+                    underline=ul or None,
+                )
 
     def walk(parent):
         inline_buf = []
@@ -541,7 +632,7 @@ def format_docx_preserve_styles(file_bytes, mode="unicode"):
         if mode == "unicode":
             for tag_name in (f"{{{M_NS}}}oMathPara", f"{{{M_NS}}}oMath"):
                 for om in list(p._p.findall(tag_name)):
-                    uni_txt = _omml_to_unicode_text(om)
+                    uni_txt = _omml_node_to_unicode(om)
                     r = p.add_run(uni_txt)
                     apply_standard_run_font(r)
                     om.getparent().replace(om, r._r)
@@ -583,63 +674,6 @@ def extract_text_from_pdf(file_bytes):
             pages.append(t)
     return "\n".join(pages)
 
-
-# ==========================================================
-# GIAO DIỆN 2 TAB
-# ==========================================================
-tab1, tab2 = st.tabs(["🔤 Đổi Font Tiếng Việt", "📄 Định dạng văn bản"])
-
-# -------------------- TAB 1 --------------------
-with tab1:
-    example_text = "Ngày 06/5/2026 họp Chuyển đổi số tại Phòng Hội thảo"
-    if st.button(f"✨ Dùng thử nhanh: {example_text}"):
-        st.session_state["main_input"] = example_text
-
-    input_text = st.text_area("📌 Nhập nội dung", height=120, key="main_input")
-    style = st.radio("🎨 Chọn kiểu chữ", ["Chữ thường", "In đậm", "In nghiêng", "Gạch chân"], horizontal=True)
-
-    if input_text:
-        output_html = transform_text(input_text, style)
-        copy_val = full_unicode_transform(input_text, style).replace("'", "\\'").replace("\n", "\\n")
-
-        st.markdown("### ✅ Kết quả")
-
-        custom_html = f"""
-        <div id="wrapper" style="border: 1px solid #ddd; border-radius: 5px; padding: 10px; background-color: #f9f9f9;">
-            <div id="content" style="font-size: inherit; font-family: sans-serif; color: #31333F; margin-bottom: 10px;">
-                {output_html}
-            </div>
-            <button onclick="copyAll()" style="cursor:pointer; background-color:#4CAF50; color:white; border:none; padding:5px 12px; border-radius:4px; font-size: 14px;">
-                📋 Nhấn để Copy (Dán được Fanpage/Zalo/Word)
-            </button>
-        </div>
-        <script>
-        function copyAll() {{
-            const text = `{copy_val}`;
-            navigator.clipboard.writeText(text).then(() => {{
-                event.target.innerText = "✅ Đã copy xong!";
-                setTimeout(() => {{ event.target.innerText = "📋 Nhấn để Copy (Dán được Fanpage/Zalo/Word)"; }}, 2000);
-            }});
-        }}
-        </script>
-        """
-        components.html(custom_html, height=100)
-
-    st.write("---")
-    st.write("💡 **Emoji chọn lọc (nhấn/chọn vào để Copy):**")
-
-    tabs_emo = st.tabs(list(EMOJI_GROUPS.keys()))
-    for i, tab in enumerate(tabs_emo):
-        group_name = list(EMOJI_GROUPS.keys())[i]
-        with tab:
-            cols = st.columns(10)
-            for idx, emoji in enumerate(EMOJI_GROUPS[group_name]):
-                with cols[idx % 10]:
-                    components.html(f"""
-                        <button onclick="navigator.clipboard.writeText('{emoji}')" style="font-size:20px; border:none; background:none; cursor:pointer; width:100%; height:100%;">
-                            {emoji}
-                        </button>
-                    """, height=40)
 
 # -------------------- TAB 2 --------------------
 with tab2:

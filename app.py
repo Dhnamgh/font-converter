@@ -559,14 +559,11 @@ with tab2:
     )
 
     st.markdown("**✏️ Hoặc dán trực tiếp văn bản vào khung Rich Text bên dưới** *(giữ nguyên đậm, nghiêng, gạch chân, emoji màu, bullets & công thức)*:")
-    st.caption("Mẹo: Sau khi dán vào khung, bấm **📋 Gửi nội dung vào bộ xử lý** rồi nhấn nút **⚙️ Chuẩn hóa & Tạo file Word**.")
+    st.caption("Mẹo: Sau khi dán vào khung, bấm **📋 Chép mã HTML đã dán** → dán (`Ctrl+V`) vào ô bên dưới → nhấn **⚙️ Chuẩn hóa & Tạo file Word**.")
 
     rich_editor_html = """
     <div style="border:1px solid #ccc; border-radius:6px; padding:10px; background:#ffffff;">
-        <div id="rich-input" contenteditable="true"
-             style="min-height:170px; max-height:260px; overflow-y:auto; outline:none; font-family:'Times New Roman', serif; font-size:13pt; line-height:1.25; color:#000; padding:6px;">
-        </div>
-        <div style="margin-top:8px; display:flex; gap:8px; align-items:center;">
+        <div style="margin-bottom:8px; display:flex; gap:8px; align-items:center;">
             <button onclick="copyRichHtml()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:6px 12px; border-radius:4px; font-size:13px;">
                 📋 Chép mã HTML đã dán
             </button>
@@ -574,6 +571,9 @@ with tab2:
                 🗑️ Xóa
             </button>
             <span id="msg" style="font-size:12px; color:#059669;"></span>
+        </div>
+        <div id="rich-input" contenteditable="true"
+             style="min-height:170px; max-height:220px; overflow-y:auto; outline:none; font-family:'Times New Roman', serif; font-size:13pt; line-height:1.25; color:#000; padding:6px; border:1px dashed #ddd;">
         </div>
     </div>
     <script>
@@ -585,7 +585,7 @@ with tab2:
     }
     </script>
     """
-    components.html(rich_editor_html, height=280)
+    components.html(rich_editor_html, height=300)
 
     pasted_payload = st.text_area(
         "📥 Dán mã HTML (từ nút xanh ở trên) HOẶC dán văn bản thuần / mã LaTeX vào đây:",

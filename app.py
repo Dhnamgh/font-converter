@@ -237,11 +237,7 @@ def _omml_node_to_unicode(node):
     if tag == "t":
         return node.text or ""
     if tag == "r":
-        return "".join(
-            _omml_node_to_unicode(c)
-            for c in node
-            if isinstance(c.tag, str) and etree.QName(c).localname == "t"
-        )
+        return "".join((t.text or "") for t in node.iter(f"{{{M_NS}}}t"))
     if tag in ("oMathPara", "oMath", "e", "mrow"):
         return "".join(_omml_node_to_unicode(c) for c in node)
     if tag == "f":

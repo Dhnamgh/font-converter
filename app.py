@@ -918,15 +918,18 @@ with tab2:
                 body, p, div { font-family:'Times New Roman', serif; font-size:13pt; line-height:100%; text-align:justify; margin:0pt; text-indent:0pt; }
             </style></head>
             <body>${bodyHtml}</body></html>`;
-        const blob = new Blob(['\ufeff', docContent], { type: 'application/msword' });
-        const url = URL.createObjectURL(blob);
+
+        const dataUri = 'data:application/msword;charset=utf-8,' + encodeURIComponent('\ufeff' + docContent);
         const a = document.createElement('a');
-        a.href = url;
+        a.href = dataUri;
         a.download = mode === 'equation' ? 'van_ban_Equation.doc' : 'van_ban_Unicode.doc';
+        a.target = '_blank';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+
+        msg.innerText = "✅ Đang tải file...";
+        setTimeout(() => { msg.innerText = ""; }, 2500);
     }
 
     function clearAll() {
@@ -936,7 +939,7 @@ with tab2:
     }
     </script>
     """
-    components.html(one_step_html, height=355)
+    components.html(one_step_html, height=385)
 
     uploaded_file = st.file_uploader(
         "📤 Tải file Word (.docx) hoặc PDF (.pdf)",

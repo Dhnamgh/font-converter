@@ -230,25 +230,38 @@ def _parse_inline_markdown(text):
 
 
 def _clean_word_equation_html(raw_html):
-    """Lọc sạch rác XML/conditional comments [if gte msEquation ...] từ MS Word."""
-    def _replace_eq(match):
+    """Lọc rác XML của MS Word nhưng giữ lại toàn bộ văn bản và ký hiệu toán trong <m:oMath>."""
+    def _extract_math_text(match):
         inner = match.group(1)
         texts = re.findall(r"<m:t[^>]*>(.*?)</m:t>", inner, flags=re.DOTALL)
-        return "".join(texts) if texts else ""
+        if texts:
+            return " " + "".join(texts).strip() + " "
+        # Dự phòng: nếu không có thẻ <m:t>, loại bỏ thẻ XML và giữ lại text bên trong
+        fallback = re.sub(r"<[^>]+>", "", inner)
+        return " " + re.sub(r"\s+", " ", fallback).strip() + " "
 
+    # 1. Xử lý khối conditional comment chuẩn <!--[if gte msEquation ...]> ... <![endif]-->
     cleaned = re.sub(
         r"<!--\[if\s+gte\s+msEquation[^\]]*\]>(.*?)<!\[endif\]-->",
-        _replace_eq,
+        _extract_math_text,
         raw_html,
         flags=re.DOTALL | re.IGNORECASE,
     )
+    # 2. Xử lý khối thiếu <!-- -->: [if gte msEquation ...]> ... <![endif]
     cleaned = re.sub(
-        r"\[if\s+gte\s+msEquation[^\]]*\]>(.*?)(?:<!\[endif\]|\[endif\]|$)",
-        _replace_eq,
+        r"\[if\s+gte\s+msEquation[^\]]*\]>(.*?)(?:<!\[endif\]|\[endif\])",
+        _extract_math_text,
         cleaned,
         flags=re.DOTALL | re.IGNORECASE,
     )
-    # Xóa mọi thẻ m:... và comment HTML còn sót
+    # 3. Nếu còn thẻ <m:oMath> trần ngoài comment, trích text trước khi xóa thẻ <m:...>
+    cleaned = re.sub(
+        r"<m:oMathPara[^>]*>(.*?)</m:oMathPara>|<m:oMath[^>]*>(.*?)</m:oMath>",
+        lambda m: _extract_math_text(type("M", (), {"group": lambda self, i: m.group(1) or m.group(2) or ""})()),
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    # 4. Xóa các thẻ <m:...> và comment HTML còn sót
     cleaned = re.sub(r"</?m:[^>]+>", "", cleaned)
     cleaned = re.sub(r"<!--.*?-->", "", cleaned, flags=re.DOTALL)
     return cleaned
@@ -352,8 +365,9 @@ def _extract_runs_from_html_node(node, bold=False, italic=False, underline=False
     runs = []
     if isinstance(node, NavigableString):
         txt = str(node)
-        # Bỏ các ký tự xuống dòng rác bên trong HTML nguồn của Word
-        txt = re.sub(r"[\r\n\t]+", " ", txt)
+        # Gộp toàn bộ xuống dòng, tab và nhiều khoảng trắng liên tiếp thành 1 dấu cách đơn
+        txt = re.sub(r"[\r\n\t\xa0]+", " ", txt)
+        txt = re.sub(r" {2,}", " ", txt)
         if txt:
             runs.append((txt, bold, italic, underline))
         return runs

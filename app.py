@@ -189,6 +189,40 @@ def latex_to_omml_element(latex_str):
 # ==========================================================
 # HÀM HỖ TRỢ CHO TAB 2 (ĐỊNH DẠNG VĂN BẢN CHUẨN WORD)
 # ==========================================================
+EMOJI_FONT_CSS = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
+
+
+def _wrap_emoji_color_html(text):
+    """Bọc các emoji bằng font màu để khi dán sang Word không bị biến thành đen trắng."""
+    out = []
+    for ch in text:
+        if ord(ch) > 0x2600:
+            out.append(f'<span style="font-family:{EMOJI_FONT_CSS};">{ch}</span>')
+        else:
+            out.append(html.escape(ch))
+    return "".join(out)
+
+
+def _parse_inline_markdown(text):
+    """Tách **đậm**, *nghiêng*, __gạch chân__ thành list (segment, bold, italic, underline)."""
+    pattern = re.compile(r"(\*\*(.+?)\*\*|__(.+?)__|\*(.+?)\*)", re.DOTALL)
+    tokens = []
+    pos = 0
+    for m in pattern.finditer(text):
+        if m.start() > pos:
+            tokens.append((text[pos:m.start()], False, False, False))
+        if m.group(2) is not None:
+            tokens.append((m.group(2), True, False, False))
+        elif m.group(3) is not None:
+            tokens.append((m.group(3), False, False, True))
+        elif m.group(4) is not None:
+            tokens.append((m.group(4), False, True, False))
+        pos = m.end()
+    if pos < len(text):
+        tokens.append((text[pos:], False, False, False))
+    return tokens or [("", False, False, False)]
+
+
 def apply_standard_paragraph_format(paragraph):
     """Chuẩn: Times New Roman 13, giãn dòng đơn, canh đều 2 bên, không thụt lề kể cả bullets."""
     fmt = paragraph.paragraph_format
@@ -239,21 +273,23 @@ def _write_mixed_text_to_paragraph(p, text, mode="unicode", bold=None, italic=No
 
 
 def build_html_from_docx_bytes(docx_bytes):
-    """Tạo HTML Unicode chuẩn để xem trước và Copy giữ nguyên định dạng."""
+    """Tạo HTML Unicode chuẩn: giãn dòng đơn, không cách đoạn (mso-para-margin:0pt), giữ màu emoji."""
     doc = Document(io.BytesIO(docx_bytes))
     p_style = (
         "font-family:'Times New Roman', serif; font-size:13pt; "
-        "line-height:1.0; text-align:justify; margin:0; padding:0; text-indent:0;"
+        "line-height:100%; text-align:justify; "
+        "margin-top:0pt; margin-bottom:0pt; margin-left:0pt; margin-right:0pt; "
+        "mso-line-height-rule:exactly; mso-para-margin-top:0pt; mso-para-margin-bottom:0pt; "
+        "text-indent:0pt;"
     )
     html_parts = []
     for p in doc.paragraphs:
         if not p.runs:
-            html_parts.append(f"<p style='{p_style}'>&nbsp;</p>")
             continue
         run_html = []
         for r in p.runs:
             txt = convert_text_latex_to_unicode(r.text)
-            txt = html.escape(txt).replace("\n", "<br>")
+            txt = _wrap_emoji_color_html(txt).replace("\n", "<br>")
             if not txt:
                 continue
             if r.bold:
@@ -263,7 +299,8 @@ def build_html_from_docx_bytes(docx_bytes):
             if r.underline:
                 txt = f"<u>{txt}</u>"
             run_html.append(txt)
-        html_parts.append(f"<p style='{p_style}'>{''.join(run_html) or '&nbsp;'}</p>")
+        if run_html:
+            html_parts.append(f'<p style="{p_style}">{"".join(run_html)}</p>')
     return "\n".join(html_parts)
 
 
@@ -302,12 +339,18 @@ def format_docx_preserve_styles(file_bytes, mode="unicode"):
 
 
 def create_formatted_docx_from_text(text, mode="unicode"):
-    """Tạo file .docx từ text dán trực tiếp hoặc trích từ PDF."""
+    """Tạo file .docx từ text dán trực tiếp hoặc trích từ PDF (tự xử lý **đậm**, *nghiêng*, __gạch chân__)."""
     doc = Document()
     for line in text.splitlines():
         p = doc.add_paragraph()
         apply_standard_paragraph_format(p)
-        _write_mixed_text_to_paragraph(p, line, mode=mode)
+        for seg, is_bold, is_italic, is_underline in _parse_inline_markdown(line):
+            _write_mixed_text_to_paragraph(
+                p, seg, mode=mode,
+                bold=True if is_bold else None,
+                italic=True if is_italic else None,
+                underline=True if is_underline else None,
+            )
     out = io.BytesIO()
     doc.save(out)
     out.seek(0)
@@ -393,7 +436,7 @@ with tab2:
     )
 
     direct_text = st.text_area(
-        "✏️ Hoặc nhập / dán trực tiếp văn bản (hỗ trợ ký hiệu & mã LaTeX $...$)",
+        "✏️ Hoặc nhập / dán trực tiếp văn bản (hỗ trợ **đậm**, *nghiêng*, __gạch chân__, ký hiệu & mã LaTeX $...$)",
         height=200,
         placeholder="Ví dụ: Giá trị p < 0.05, công thức $\\bar{X} = \\frac{1}{n}\\sum x_i$, $H_0: \\mu_1 = \\mu_2$...",
         key="fmt_text_input"

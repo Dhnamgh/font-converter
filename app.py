@@ -8,6 +8,7 @@ from docx import Document
 from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from pypdf import PdfReader
+from bs4 import BeautifulSoup, NavigableString
 
 # Hỗ trợ chuyển LaTeX -> Word Equation (OMML)
 try:
@@ -187,11 +188,13 @@ def latex_to_omml_element(latex_str):
 
 
 # ==========================================================
-# HÀM HỖ TRỢ CHO TAB 2 (ĐỊNH DẠNG VĂN BẢN CHUẨN WORD)
+# HÀM HỖ TRỢ CHO TAB 2 (RICH TEXT + ĐỊNH DẠNG CHUẨN WORD)
 # ==========================================================
 EMOJI_FONT_CSS = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
 
+
 def _wrap_emoji_color_html(text):
+    """Bọc các emoji bằng font màu để khi dán sang Word giữ màu tốt hơn."""
     out = []
     for ch in text:
         if ord(ch) > 0x2600:
@@ -274,6 +277,143 @@ def _write_mixed_text_to_paragraph(p, text, mode="unicode", bold=None, italic=No
         apply_standard_run_font(r, bold=bold, italic=italic, underline=underline)
 
 
+def _extract_runs_from_html_node(node, bold=False, italic=False, underline=False):
+    """Đệ quy đọc các thẻ HTML để giữ nguyên bold/italic/underline từng đoạn chữ."""
+    runs = []
+    if isinstance(node, NavigableString):
+        txt = str(node)
+        if txt:
+            runs.append((txt, bold, italic, underline))
+        return runs
+
+    tag = node.name.lower() if node.name else ""
+    if tag == "br":
+        runs.append(("\n", bold, italic, underline))
+        return runs
+
+    style = (node.get("style") or "").lower()
+    b = bold or tag in ("b", "strong") or ("font-weight:bold" in style.replace(" ", "")) or ("font-weight:700" in style.replace(" ", ""))
+    it = italic or tag in ("i", "em") or ("font-style:italic" in style.replace(" ", ""))
+    ul = underline or tag == "u" or ("text-decoration:underline" in style.replace(" ", ""))
+
+    for child in node.children:
+        runs.extend(_extract_runs_from_html_node(child, bold=b, italic=it, underline=ul))
+    return runs
+
+
+def create_formatted_docx_from_rich_html(rich_html, mode="unicode"):
+    """Chuyển HTML từ ô contenteditable sang file .docx, giữ nguyên in đậm/nghiêng/gạch chân/hoa/thường."""
+    soup = BeautifulSoup(rich_html, "html.parser")
+    doc = Document()
+
+    block_tags = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+    def handle_block(elem, is_list_item=False):
+        runs = _extract_runs_from_html_node(elem)
+        # Gộp & tách theo \n nếu có thẻ <br>
+        lines = [[]]
+        for txt, b, it, ul in runs:
+            parts = txt.split("\n")
+            for idx, part in enumerate(parts):
+                if part:
+                    lines[-1].append((part, b, it, ul))
+                if idx < len(parts) - 1:
+                    lines.append([])
+
+        for line_idx, line_runs in enumerate(lines):
+            if not line_runs:
+                continue
+            p = doc.add_paragraph()
+            apply_standard_paragraph_format(p)
+            if is_list_item and line_idx == 0:
+                first_txt = line_runs[0][0].lstrip()
+                if not first_txt.startswith(("•", "-", "*")):
+                    bullet_run = p.add_run("• ")
+                    apply_standard_run_font(bullet_run)
+            for txt, b, it, ul in line_runs:
+                # Hỗ trợ thêm trường hợp người dùng dán có dấu **...**
+                if "**" in txt or "__" in txt:
+                    for seg, mb, mit, mul in _parse_inline_markdown(txt):
+                        _write_mixed_text_to_paragraph(
+                            p, seg, mode=mode,
+                            bold=(b or mb) or None,
+                            italic=(it or mit) or None,
+                            underline=(ul or mul) or None,
+                        )
+                else:
+                    _write_mixed_text_to_paragraph(
+                        p, txt, mode=mode,
+                        bold=b or None,
+                        italic=it or None,
+                        underline=ul or None,
+                    )
+
+    def walk(parent):
+        inline_buf = []
+        for child in parent.children:
+            if isinstance(child, NavigableString):
+                if str(child).strip():
+                    inline_buf.append(child)
+            elif child.name and child.name.lower() in block_tags:
+                if inline_buf:
+                    wrapper = soup.new_tag("p")
+                    for n in inline_buf:
+                        wrapper.append(n)
+                    handle_block(wrapper)
+                    inline_buf = []
+                if child.name.lower() == "li":
+                    handle_block(child, is_list_item=True)
+                elif any(c.name and c.name.lower() in block_tags for c in child.children):
+                    walk(child)
+                else:
+                    handle_block(child)
+            elif child.name and child.name.lower() in ("ul", "ol"):
+                if inline_buf:
+                    wrapper = soup.new_tag("p")
+                    for n in inline_buf:
+                        wrapper.append(n)
+                    handle_block(wrapper)
+                    inline_buf = []
+                for li in child.find_all("li", recursive=False):
+                    handle_block(li, is_list_item=True)
+            else:
+                inline_buf.append(child)
+        if inline_buf:
+            wrapper = soup.new_tag("p")
+            for n in inline_buf:
+                wrapper.append(n)
+            handle_block(wrapper)
+
+    body = soup.body if soup.body else soup
+    walk(body)
+
+    out = io.BytesIO()
+    doc.save(out)
+    out.seek(0)
+    return out.getvalue()
+
+
+def create_formatted_docx_from_text(text, mode="unicode"):
+    """Tạo file .docx từ text thuần hoặc trích từ PDF (tự xử lý **đậm**, *nghiêng*, __gạch chân__)."""
+    doc = Document()
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        p = doc.add_paragraph()
+        apply_standard_paragraph_format(p)
+        for seg, is_bold, is_italic, is_underline in _parse_inline_markdown(line):
+            _write_mixed_text_to_paragraph(
+                p, seg, mode=mode,
+                bold=True if is_bold else None,
+                italic=True if is_italic else None,
+                underline=True if is_underline else None,
+            )
+    out = io.BytesIO()
+    doc.save(out)
+    out.seek(0)
+    return out.getvalue()
+
+
 def build_html_from_docx_bytes(docx_bytes):
     """Tạo HTML Unicode chuẩn: giãn dòng đơn, không cách đoạn (mso-para-margin:0pt), giữ màu emoji."""
     doc = Document(io.BytesIO(docx_bytes))
@@ -334,25 +474,6 @@ def format_docx_preserve_styles(file_bytes, mode="unicode"):
                 for p in cell.paragraphs:
                     process_paragraph(p)
 
-    out = io.BytesIO()
-    doc.save(out)
-    out.seek(0)
-    return out.getvalue()
-
-
-def create_formatted_docx_from_text(text, mode="unicode"):
-    """Tạo file .docx từ text dán trực tiếp hoặc trích từ PDF (tự xử lý **đậm**, *nghiêng*, __gạch chân__)."""
-    doc = Document()
-    for line in text.splitlines():
-        p = doc.add_paragraph()
-        apply_standard_paragraph_format(p)
-        for seg, is_bold, is_italic, is_underline in _parse_inline_markdown(line):
-            _write_mixed_text_to_paragraph(
-                p, seg, mode=mode,
-                bold=True if is_bold else None,
-                italic=True if is_italic else None,
-                underline=True if is_underline else None,
-            )
     out = io.BytesIO()
     doc.save(out)
     out.seek(0)
@@ -437,10 +558,39 @@ with tab2:
         key="fmt_upload"
     )
 
-    direct_text = st.text_area(
-        "✏️ Hoặc nhập / dán trực tiếp văn bản (hỗ trợ **đậm**, *nghiêng*, __gạch chân__, ký hiệu & mã LaTeX $...$)",
-        height=200,
-        placeholder="Ví dụ: Giá trị p < 0.05, công thức $\\bar{X} = \\frac{1}{n}\\sum x_i$, $H_0: \\mu_1 = \\mu_2$...",
+    st.markdown("**✏️ Hoặc dán trực tiếp văn bản vào khung Rich Text bên dưới** *(giữ nguyên đậm, nghiêng, gạch chân, emoji màu, bullets & công thức)*:")
+    st.caption("Mẹo: Sau khi dán vào khung, bấm **📋 Gửi nội dung vào bộ xử lý** rồi nhấn nút **⚙️ Chuẩn hóa & Tạo file Word**.")
+
+    rich_editor_html = """
+    <div style="border:1px solid #ccc; border-radius:6px; padding:10px; background:#ffffff;">
+        <div id="rich-input" contenteditable="true"
+             style="min-height:170px; max-height:260px; overflow-y:auto; outline:none; font-family:'Times New Roman', serif; font-size:13pt; line-height:1.25; color:#000; padding:6px;">
+        </div>
+        <div style="margin-top:8px; display:flex; gap:8px; align-items:center;">
+            <button onclick="copyRichHtml()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:6px 12px; border-radius:4px; font-size:13px;">
+                📋 Chép mã HTML đã dán
+            </button>
+            <button onclick="document.getElementById('rich-input').innerHTML='';" style="cursor:pointer; background-color:#6B7280; color:white; border:none; padding:6px 12px; border-radius:4px; font-size:13px;">
+                🗑️ Xóa
+            </button>
+            <span id="msg" style="font-size:12px; color:#059669;"></span>
+        </div>
+    </div>
+    <script>
+    function copyRichHtml() {
+        const htmlContent = document.getElementById('rich-input').innerHTML;
+        navigator.clipboard.writeText(htmlContent).then(() => {
+            document.getElementById('msg').innerText = "✅ Đã chép! Hãy dán (Ctrl+V) vào ô bên dưới rồi nhấn Chuẩn hóa.";
+        });
+    }
+    </script>
+    """
+    components.html(rich_editor_html, height=280)
+
+    pasted_payload = st.text_area(
+        "📥 Dán mã HTML (từ nút xanh ở trên) HOẶC dán văn bản thuần / mã LaTeX vào đây:",
+        height=120,
+        placeholder="Dán nội dung vào đây...",
         key="fmt_text_input"
     )
 
@@ -465,12 +615,17 @@ with tab2:
                     docx_unicode = create_formatted_docx_from_text(extracted, mode="unicode")
                     docx_equation = create_formatted_docx_from_text(extracted, mode="equation")
                     st.success("Đã trích xuất PDF và tạo đủ 2 phiên bản (Unicode & Equation).")
-        elif direct_text.strip():
-            docx_unicode = create_formatted_docx_from_text(direct_text, mode="unicode")
-            docx_equation = create_formatted_docx_from_text(direct_text, mode="equation")
+        elif pasted_payload.strip():
+            # Tự nhận diện nội dung dán là HTML (Rich Text) hay văn bản thuần
+            if "<" in pasted_payload and ">" in pasted_payload and any(t in pasted_payload.lower() for t in ("<b", "<strong", "<p", "<div", "<span", "<li", "<i", "<u", "<br")):
+                docx_unicode = create_formatted_docx_from_rich_html(pasted_payload, mode="unicode")
+                docx_equation = create_formatted_docx_from_rich_html(pasted_payload, mode="equation")
+            else:
+                docx_unicode = create_formatted_docx_from_text(pasted_payload, mode="unicode")
+                docx_equation = create_formatted_docx_from_text(pasted_payload, mode="equation")
             st.success("Đã định dạng văn bản và tạo đủ 2 phiên bản (Unicode & Equation).")
         else:
-            st.warning("Vui lòng tải file Word/PDF hoặc nhập/dán văn bản trước khi nhấn nút.")
+            st.warning("Vui lòng tải file Word/PDF hoặc dán văn bản trước khi nhấn nút.")
 
         if docx_unicode is not None:
             st.session_state["fmt_docx_unicode"] = docx_unicode

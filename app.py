@@ -819,7 +819,6 @@ with tab2:
     }
 
     function cleanWordHtml(html) {
-        // Dịch các khối Equation Word sang Unicode
         html = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)<!\[endif\]-->/gi, (_, inner) => {
             const m = inner.match(/<m:oMathPara[\s\S]*?<\/m:oMathPara>|<m:oMath[\s\S]*?<\/m:oMath>/i);
             return m ? ` ${ommlToUnicode(m[0])} ` : '';
@@ -832,7 +831,6 @@ with tab2:
         const tmp = document.createElement('div');
         tmp.innerHTML = cleanWordHtml(node.innerHTML);
 
-        // Chuyển <li> thành đoạn có dấu "• " sát chữ
         tmp.querySelectorAll('li').forEach(li => {
             const p = document.createElement('p');
             const txt = li.innerHTML.trim();
@@ -840,7 +838,6 @@ with tab2:
             li.parentNode.replaceChild(p, li);
         });
 
-        // Áp chuẩn Times New Roman 13pt, giãn dòng đơn, không thụt lề, canh đều 2 bên
         const pStyle = "font-family:'Times New Roman', serif; font-size:13pt; line-height:100%; text-align:justify; margin:0pt; text-indent:0pt; mso-line-height-rule:exactly;";
         const blocks = tmp.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6');
         if (blocks.length > 0) {
@@ -851,7 +848,6 @@ with tab2:
             tmp.setAttribute('style', pStyle);
         }
 
-        // Gộp khoảng trắng thừa ở các text node
         const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT, null, false);
         let tNode;
         while (tNode = walker.nextNode()) {
@@ -869,7 +865,6 @@ with tab2:
         const cleaned = normalizeNode(box);
         box.innerHTML = cleaned;
 
-        // Copy dạng Rich Text (HTML) để dán thẳng vào Word/Zalo/Facebook giữ nguyên định dạng
         const range = document.createRange();
         range.selectNodeContents(box);
         const sel = window.getSelection();
@@ -891,12 +886,12 @@ with tab2:
     """
     components.html(one_step_html, height=310)
 
-    # Phần tải file Word/PDF vẫn giữ ở dưới để xuất file Word (Unicode & Equation)
     uploaded_file = st.file_uploader(
         "📤 Tải file Word (.docx) hoặc PDF (.pdf)",
         type=["docx", "pdf"],
         key="fmt_upload"
     )
+
     if st.button("⚙️ Chuẩn hóa & Tạo file Word", type="primary", key="fmt_run"):
         if uploaded_file is not None:
             file_bytes = uploaded_file.read()
@@ -919,7 +914,8 @@ with tab2:
                     st.success("Đã trích xuất PDF (Unicode & Equation).")
         else:
             st.warning("Vui lòng chọn file Word (.docx) hoặc PDF (.pdf) trước.")
-        if "fmt_docx_unicode" in st.session_state:
+
+    if "fmt_docx_unicode" in st.session_state:
         preview_html = f"""
         <div style="border: 1px solid #ddd; border-radius: 5px; padding: 12px; background-color: #ffffff;">
             <div id="fmt-content" style="max-height: 260px; overflow-y: auto; margin-bottom: 10px; color: #000;">
@@ -963,7 +959,7 @@ with tab2:
                 file_name=f"{st.session_state['fmt_base_name']}_Equation.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                 use_container_width=True
-            )    
+            )
 # ==========================================================
 # BẢN QUYỀN (CUỐI TRANG)
 # ==========================================================

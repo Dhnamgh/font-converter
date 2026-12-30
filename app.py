@@ -31,6 +31,7 @@ EMOJI_GROUPS = {
     "Fanpage": ["❤️", "🔥", "✅", "🚀", "📍", "📞", "💎", "⚡", "✨", "🌟", "🚩", "📌", "🎁", "🛒", "📩", "💯", "🆗", "📣", "💥", "🌈", "🎀", "🎊"]
 }
 
+
 def transform_text(text, style):
     if not text or style == "Chữ thường":
         return text
@@ -41,6 +42,7 @@ def transform_text(text, style):
     elif style == "Gạch chân":
         return f"<u>{text}</u>"
     return text
+
 
 def full_unicode_transform(text, style):
     if not text or style == "Chữ thường":
@@ -59,9 +61,10 @@ def full_unicode_transform(text, style):
         return text
 
     table = str.maketrans(latin, mapping)
-    normalized_text = unicodedata.normalize('NFD', text)
+    normalized_text = unicodedata.normalize("NFD", text)
     transformed_text = "".join(char.translate(table) for char in normalized_text)
-    return unicodedata.normalize('NFC', transformed_text)
+    return unicodedata.normalize("NFC", transformed_text)
+
 
 # ==========================================================
 # HÀM CHUYỂN ĐỔI LATEX <-> UNICODE & WORD EQUATION (OMML)
@@ -88,41 +91,36 @@ LATEX_SYMBOL_MAP = {
 SUP_MAP = str.maketrans("0123456789+-=()n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ")
 SUB_MAP = str.maketrans("0123456789+-=()aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ")
 
+
 def _latex_inner_to_unicode(expr):
     s = expr.strip()
-    # \frac{a}{b} -> (a)/(b)
     while re.search(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", s):
         s = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"(\1/\2)", s)
-    # \sqrt{x} -> √(x)
     s = re.sub(r"\\sqrt\{([^{}]+)\}", r"√(\1)", s)
-    # \bar{x}, \hat{x}
     s = re.sub(r"\\bar\{([^{}]+)\}", lambda m: m.group(1) + "\u0304", s)
     s = re.sub(r"\\hat\{([^{}]+)\}", lambda m: m.group(1) + "\u0302", s)
-    # \text{...} / \mathrm{...}
     s = re.sub(r"\\(?:text|mathrm|mathbf)\{([^{}]+)\}", r"\1", s)
-    # Thay thế ký hiệu LaTeX dài trước ngắn sau
     for k in sorted(LATEX_SYMBOL_MAP.keys(), key=len, reverse=True):
         s = s.replace(k, LATEX_SYMBOL_MAP[k])
-    # Chỉ số trên: ^{...} hoặc ^x
     s = re.sub(r"\^\{([^{}]+)\}", lambda m: m.group(1).translate(SUP_MAP), s)
     s = re.sub(r"\^([0-9n])", lambda m: m.group(1).translate(SUP_MAP), s)
-    # Chỉ số dưới: _{...} hoặc _x
     s = re.sub(r"_\{([^{}]+)\}", lambda m: m.group(1).translate(SUB_MAP), s)
     s = re.sub(r"_([0-9aehijklmnoprstuvx])", lambda m: m.group(1).translate(SUB_MAP), s)
-    # Dọn dấu ngoặc nhọn dư và khoảng trắng
     s = s.replace("{", "").replace("}", "")
     return s
 
-# Bắt các khối LaTeX: $$...$$, [...], \(...\), $...$
+
 LATEX_PATTERN = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]|\\\((.+?)\\\)|\$(.+?)\$", re.DOTALL)
+
 
 def convert_text_latex_to_unicode(text):
     def repl(m):
         inner = next(g for g in m.groups() if g is not None)
         return _latex_inner_to_unicode(inner)
+
     return LATEX_PATTERN.sub(repl, text)
 
-# XSLT tối giản từ MathML -> OMML (dùng cho Word Equation)
+
 MML2OMML_XSL = r"""
 <xsl:stylesheet version="1.0"
     xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
@@ -174,6 +172,7 @@ MML2OMML_XSL = r"""
 </xsl:stylesheet>
 """
 
+
 def latex_to_omml_element(latex_str):
     if not HAS_OMML:
         return None
@@ -185,6 +184,7 @@ def latex_to_omml_element(latex_str):
         return result.getroot()
     except Exception:
         return None
+
 
 # ==========================================================
 # HÀM HỖ TRỢ CHO TAB 2 (ĐỊNH DẠNG VĂN BẢN CHUẨN WORD)
@@ -200,6 +200,7 @@ def apply_standard_paragraph_format(paragraph):
     fmt.first_line_indent = Pt(0)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
+
 def apply_standard_run_font(run, bold=None, italic=None, underline=None):
     run.font.name = "Times New Roman"
     run.font.size = Pt(13)
@@ -210,6 +211,7 @@ def apply_standard_run_font(run, bold=None, italic=None, underline=None):
     if underline is not None:
         run.underline = underline
 
+
 def _write_mixed_text_to_paragraph(p, text, mode="unicode", bold=None, italic=None, underline=None):
     """Ghi text (có thể chứa LaTeX) vào paragraph theo chế độ unicode hoặc equation."""
     if mode == "unicode":
@@ -218,7 +220,6 @@ def _write_mixed_text_to_paragraph(p, text, mode="unicode", bold=None, italic=No
         apply_standard_run_font(r, bold=bold, italic=italic, underline=underline)
         return
 
-    # mode == "equation"
     pos = 0
     for m in LATEX_PATTERN.finditer(text):
         if m.start() > pos:
@@ -235,6 +236,7 @@ def _write_mixed_text_to_paragraph(p, text, mode="unicode", bold=None, italic=No
     if pos < len(text):
         r = p.add_run(text[pos:])
         apply_standard_run_font(r, bold=bold, italic=italic, underline=underline)
+
 
 def build_html_from_docx_bytes(docx_bytes):
     """Tạo HTML Unicode chuẩn để xem trước và Copy giữ nguyên định dạng."""
@@ -264,6 +266,7 @@ def build_html_from_docx_bytes(docx_bytes):
         html_parts.append(f"<p style='{p_style}'>{''.join(run_html) or '&nbsp;'}</p>")
     return "\n".join(html_parts)
 
+
 def format_docx_preserve_styles(file_bytes, mode="unicode"):
     """Chuẩn hóa file .docx, giữ nguyên đậm/nghiêng/gạch chân/hoa/thường & Equation gốc."""
     doc = Document(io.BytesIO(file_bytes))
@@ -272,14 +275,12 @@ def format_docx_preserve_styles(file_bytes, mode="unicode"):
         apply_standard_paragraph_format(p)
         if not p.runs:
             return
-        # Lưu thông tin từng run rồi xử lý để giữ nguyên style gốc
         run_specs = [(r.text, r.bold, r.italic, r.underline) for r in p.runs]
         has_latex = any(LATEX_PATTERN.search(t or "") for t, _, _, _ in run_specs)
         if not has_latex:
             for r in p.runs:
                 apply_standard_run_font(r)
             return
-        # Chỉ thay thế text của các run khi có LaTeX (không đụng tới m:oMath nếu có)
         for r in list(p.runs):
             r._element.getparent().remove(r._element)
         for t, b, it, ul in run_specs:
@@ -287,4 +288,211 @@ def format_docx_preserve_styles(file_bytes, mode="unicode"):
 
     for p in doc.paragraphs:
         process_paragraph(p)
+
     for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for p in cell.paragraphs:
+                    process_paragraph(p)
+
+    out = io.BytesIO()
+    doc.save(out)
+    out.seek(0)
+    return out.getvalue()
+
+
+def create_formatted_docx_from_text(text, mode="unicode"):
+    """Tạo file .docx từ text dán trực tiếp hoặc trích từ PDF."""
+    doc = Document()
+    for line in text.splitlines():
+        p = doc.add_paragraph()
+        apply_standard_paragraph_format(p)
+        _write_mixed_text_to_paragraph(p, line, mode=mode)
+    out = io.BytesIO()
+    doc.save(out)
+    out.seek(0)
+    return out.getvalue()
+
+
+def extract_text_from_pdf(file_bytes):
+    reader = PdfReader(io.BytesIO(file_bytes))
+    pages = []
+    for page in reader.pages:
+        t = page.extract_text()
+        if t:
+            pages.append(t)
+    return "\n".join(pages)
+
+
+# ==========================================================
+# GIAO DIỆN 2 TAB
+# ==========================================================
+tab1, tab2 = st.tabs(["🔤 Đổi Font Tiếng Việt", "📄 Định dạng văn bản"])
+
+# -------------------- TAB 1 --------------------
+with tab1:
+    example_text = "Ngày 06/5/2026 họp Chuyển đổi số tại Phòng Hội thảo"
+    if st.button(f"✨ Dùng thử nhanh: {example_text}"):
+        st.session_state["main_input"] = example_text
+
+    input_text = st.text_area("📌 Nhập nội dung", height=120, key="main_input")
+    style = st.radio("🎨 Chọn kiểu chữ", ["Chữ thường", "In đậm", "In nghiêng", "Gạch chân"], horizontal=True)
+
+    if input_text:
+        output_html = transform_text(input_text, style)
+        copy_val = full_unicode_transform(input_text, style).replace("'", "\\'").replace("\n", "\\n")
+
+        st.markdown("### ✅ Kết quả")
+
+        custom_html = f"""
+        <div id="wrapper" style="border: 1px solid #ddd; border-radius: 5px; padding: 10px; background-color: #f9f9f9;">
+            <div id="content" style="font-size: inherit; font-family: sans-serif; color: #31333F; margin-bottom: 10px;">
+                {output_html}
+            </div>
+            <button onclick="copyAll()" style="cursor:pointer; background-color:#4CAF50; color:white; border:none; padding:5px 12px; border-radius:4px; font-size: 14px;">
+                📋 Nhấn để Copy (Dán được Fanpage/Zalo/Word)
+            </button>
+        </div>
+        <script>
+        function copyAll() {{
+            const text = `{copy_val}`;
+            navigator.clipboard.writeText(text).then(() => {{
+                event.target.innerText = "✅ Đã copy xong!";
+                setTimeout(() => {{ event.target.innerText = "📋 Nhấn để Copy (Dán được Fanpage/Zalo/Word)"; }}, 2000);
+            }});
+        }}
+        </script>
+        """
+        components.html(custom_html, height=100)
+
+    st.write("---")
+    st.write("💡 **Emoji chọn lọc (nhấn/chọn vào để Copy):**")
+
+    tabs_emo = st.tabs(list(EMOJI_GROUPS.keys()))
+    for i, tab in enumerate(tabs_emo):
+        group_name = list(EMOJI_GROUPS.keys())[i]
+        with tab:
+            cols = st.columns(10)
+            for idx, emoji in enumerate(EMOJI_GROUPS[group_name]):
+                with cols[idx % 10]:
+                    components.html(f"""
+                        <button onclick="navigator.clipboard.writeText('{emoji}')" style="font-size:20px; border:none; background:none; cursor:pointer; width:100%; height:100%;">
+                            {emoji}
+                        </button>
+                    """, height=40)
+
+# -------------------- TAB 2 --------------------
+with tab2:
+    st.markdown("### 📄 Định dạng văn bản chuẩn")
+    st.caption("Times New Roman 13 • Giãn dòng đơn (1.0) • Canh đều 2 bên • Không thụt lề (kể cả bullets) • Giữ nguyên in đậm/nghiêng/hoa/thường gốc")
+
+    uploaded_file = st.file_uploader(
+        "📤 Tải file Word (.docx) hoặc PDF (.pdf)",
+        type=["docx", "pdf"],
+        key="fmt_upload"
+    )
+
+    direct_text = st.text_area(
+        "✏️ Hoặc nhập / dán trực tiếp văn bản (hỗ trợ ký hiệu & mã LaTeX $...$)",
+        height=200,
+        placeholder="Ví dụ: Giá trị p < 0.05, công thức $\\bar{X} = \\frac{1}{n}\\sum x_i$, $H_0: \\mu_1 = \\mu_2$...",
+        key="fmt_text_input"
+    )
+
+    if st.button("⚙️ Chuẩn hóa & Tạo file Word", type="primary", key="fmt_run"):
+        docx_unicode = None
+        docx_equation = None
+        base_name = "van_ban_chuan"
+
+        if uploaded_file is not None:
+            file_bytes = uploaded_file.read()
+            base_name = uploaded_file.name.rsplit(".", 1)[0]
+
+            if uploaded_file.name.lower().endswith(".docx"):
+                docx_unicode = format_docx_preserve_styles(file_bytes, mode="unicode")
+                docx_equation = format_docx_preserve_styles(file_bytes, mode="equation")
+                st.success("Đã chuẩn hóa file Word và tạo đủ 2 phiên bản (Unicode & Equation).")
+            elif uploaded_file.name.lower().endswith(".pdf"):
+                extracted = extract_text_from_pdf(file_bytes)
+                if not extracted.strip():
+                    st.warning("Không trích xuất được nội dung văn bản từ file PDF này.")
+                else:
+                    docx_unicode = create_formatted_docx_from_text(extracted, mode="unicode")
+                    docx_equation = create_formatted_docx_from_text(extracted, mode="equation")
+                    st.success("Đã trích xuất PDF và tạo đủ 2 phiên bản (Unicode & Equation).")
+        elif direct_text.strip():
+            docx_unicode = create_formatted_docx_from_text(direct_text, mode="unicode")
+            docx_equation = create_formatted_docx_from_text(direct_text, mode="equation")
+            st.success("Đã định dạng văn bản và tạo đủ 2 phiên bản (Unicode & Equation).")
+        else:
+            st.warning("Vui lòng tải file Word/PDF hoặc nhập/dán văn bản trước khi nhấn nút.")
+
+        if docx_unicode is not None:
+            st.session_state["fmt_docx_unicode"] = docx_unicode
+            st.session_state["fmt_docx_equation"] = docx_equation
+            st.session_state["fmt_base_name"] = base_name
+            st.session_state["fmt_html"] = build_html_from_docx_bytes(docx_unicode)
+
+    if "fmt_docx_unicode" in st.session_state:
+        st.markdown("### ✅ Kết quả đã định dạng (hiển thị Unicode)")
+
+        preview_html = f"""
+        <div style="border: 1px solid #ddd; border-radius: 5px; padding: 12px; background-color: #ffffff;">
+            <div id="fmt-content" style="max-height: 260px; overflow-y: auto; margin-bottom: 10px; color: #000;">
+                {st.session_state["fmt_html"]}
+            </div>
+            <button id="btn-copy-fmt" onclick="copyFormatted()" style="cursor:pointer; background-color:#4CAF50; color:white; border:none; padding:6px 14px; border-radius:4px; font-size: 14px;">
+                📋 Copy văn bản đã định dạng (Unicode)
+            </button>
+        </div>
+        <script>
+        function copyFormatted() {{
+            const node = document.getElementById("fmt-content");
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            document.execCommand("copy");
+            sel.removeAllRanges();
+            const btn = document.getElementById("btn-copy-fmt");
+            btn.innerText = "✅ Đã copy!";
+            setTimeout(() => {{ btn.innerText = "📋 Copy văn bản đã định dạng (Unicode)"; }}, 2000);
+        }}
+        </script>
+        """
+        components.html(preview_html, height=340)
+
+        col1, col2 = st.columns(2)
+        with col1:
+            st.download_button(
+                label="📥 Tải file Word (Bản Unicode)",
+                data=st.session_state["fmt_docx_unicode"],
+                file_name=f"{st.session_state['fmt_base_name']}_Unicode.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                use_container_width=True
+            )
+        with col2:
+            st.download_button(
+                label="📥 Tải file Word (Bản Equation)",
+                data=st.session_state["fmt_docx_equation"],
+                file_name=f"{st.session_state['fmt_base_name']}_Equation.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                use_container_width=True
+            )
+
+        if not HAS_OMML:
+            st.info("Để bản Equation chuyển đổi đầy đủ mã LaTeX sang Word Equation, hãy cài thêm: `pip install latex2mathml lxml` (và thêm `latex2mathml`, `lxml` vào `requirements.txt`).")
+
+# ==========================================================
+# BẢN QUYỀN (CUỐI TRANG)
+# ==========================================================
+st.write("---")
+st.markdown(
+    """
+    <div style="text-align: center; color: #888888; font-size: 0.9rem; padding: 20px;">
+        Copyright © 2026 Bản quyền thuộc về TS. Đào Hồng Nam
+    </div>
+    """,
+    unsafe_allow_html=True
+)

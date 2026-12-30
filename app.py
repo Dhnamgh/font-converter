@@ -846,21 +846,27 @@ with tab2:
         const tmp = document.createElement('div');
         tmp.innerHTML = cleanWordHtml(rawHtml, mode);
 
+        // Chuyển <li> thành <p> có dấu "• " sát chữ
         tmp.querySelectorAll('li').forEach(li => {
             const p = document.createElement('p');
-            const txt = li.innerHTML.trim();
-            p.innerHTML = (txt.startsWith('•') || txt.startsWith('-')) ? txt : '• ' + txt;
+            const txt = li.innerHTML.replace(/^[\s\u00a0•·\-–*]+/, '').trim();
+            p.innerHTML = '• ' + txt;
             li.parentNode.replaceChild(p, li);
         });
 
-        const pStyle = "font-family:'Times New Roman', serif; font-size:13pt; line-height:100%; text-align:justify; margin:0pt; text-indent:0pt; mso-line-height-rule:exactly;";
+        // Gỡ class MsoNormal / MsoListParagraph & ép sát dòng đơn, không thụt lề
+        const pStyle = "font-family:'Times New Roman', serif; font-size:13pt; line-height:100%; mso-line-height-rule:exactly; text-align:justify; margin:0pt; margin-top:0pt; margin-bottom:0pt; margin-left:0pt; margin-right:0pt; mso-para-margin:0pt; mso-para-margin-top:0pt; mso-para-margin-bottom:0pt; text-indent:0pt; padding:0pt;";
         const blocks = tmp.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6');
-        if (blocks.length > 0) {
-            blocks.forEach(b => b.setAttribute('style', pStyle));
-        } else {
-            tmp.setAttribute('style', pStyle);
-        }
+        blocks.forEach(b => {
+            b.removeAttribute('class');
+            b.setAttribute('style', pStyle);
+            // Xóa khoảng trắng / tab dài ngay sau dấu bullet của Word
+            b.innerHTML = b.innerHTML
+                .replace(/<span[^>]*mso-list:Ignore[^>]*>[\s\S]*?<\/span>/gi, '• ')
+                .replace(/^(\s|&nbsp;|&#160;)*([•·▪\-–])(\s|&nbsp;|&#160;|\t|&emsp;|&ensp;)+/gi, '• ');
+        });
 
+        // Gộp toàn bộ khoảng trắng thừa ở các text node
         const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT, null, false);
         let tNode;
         while (tNode = walker.nextNode()) {

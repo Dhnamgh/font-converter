@@ -189,13 +189,14 @@ def latex_to_omml_element(latex_str):
 
 
 # ==========================================================
+# ==========================================================
 # HÀM HỖ TRỢ CHO TAB 2 (RICH TEXT + ĐỊNH DẠNG CHUẨN WORD)
 # ==========================================================
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 EMOJI_FONT_CSS = "'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif"
 
 
 def _wrap_emoji_color_html(text):
-    """Bọc các emoji bằng font màu để khi dán sang Word giữ màu tốt hơn."""
     out = []
     for ch in text:
         if ord(ch) > 0x2600:
@@ -210,7 +211,6 @@ def _wrap_emoji_color_html(text):
 
 
 def _parse_inline_markdown(text):
-    """Tách **đậm**, *nghiêng*, __gạch chân__ thành list (segment, bold, italic, underline)."""
     pattern = re.compile(r"(\*\*(.+?)\*\*|__(.+?)__|\*(.+?)\*)", re.DOTALL)
     tokens = []
     pos = 0
@@ -229,8 +229,33 @@ def _parse_inline_markdown(text):
     return tokens or [("", False, False, False)]
 
 
+def _clean_word_equation_html(raw_html):
+    """Lọc sạch rác XML/conditional comments [if gte msEquation ...] từ MS Word."""
+    def _replace_eq(match):
+        inner = match.group(1)
+        texts = re.findall(r"<m:t[^>]*>(.*?)</m:t>", inner, flags=re.DOTALL)
+        return "".join(texts) if texts else ""
+
+    cleaned = re.sub(
+        r"<!--\[if\s+gte\s+msEquation[^\]]*\]>(.*?)<!\[endif\]-->",
+        _replace_eq,
+        raw_html,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\[if\s+gte\s+msEquation[^\]]*\]>(.*?)(?:<!\[endif\]|\[endif\]|$)",
+        _replace_eq,
+        cleaned,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    # Xóa mọi thẻ m:... và comment HTML còn sót
+    cleaned = re.sub(r"</?m:[^>]+>", "", cleaned)
+    cleaned = re.sub(r"<!--.*?-->", "", cleaned, flags=re.DOTALL)
+    return cleaned
+
+
 def apply_standard_paragraph_format(paragraph):
-    """Chuẩn: Times New Roman 13, giãn dòng đơn, canh đều 2 bên, không thụt lề kể cả bullets."""
+    """Times New Roman 13, giãn dòng đơn (240), không cách đoạn, canh đều 2 bên, không thụt lề."""
     fmt = paragraph.paragraph_format
     fmt.line_spacing = 1.0
     fmt.space_before = Pt(0)
@@ -239,6 +264,26 @@ def apply_standard_paragraph_format(paragraph):
     fmt.right_indent = Pt(0)
     fmt.first_line_indent = Pt(0)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+
+    pPr = paragraph._p.get_or_add_pPr()
+    for tag in ("w:spacing", "w:ind"):
+        old = pPr.find(qn(tag))
+        if old is not None:
+            pPr.remove(old)
+
+    spacing = OxmlElement("w:spacing")
+    spacing.set(qn("w:before"), "0")
+    spacing.set(qn("w:after"), "0")
+    spacing.set(qn("w:line"), "240")
+    spacing.set(qn("w:lineRule"), "auto")
+    pPr.append(spacing)
+
+    ind = OxmlElement("w:ind")
+    ind.set(qn("w:left"), "0")
+    ind.set(qn("w:right"), "0")
+    ind.set(qn("w:firstLine"), "0")
+    ind.set(qn("w:hanging"), "0")
+    pPr.append(ind)
 
 
 def apply_standard_run_font(run, bold=None, italic=None, underline=None):
@@ -253,7 +298,6 @@ def apply_standard_run_font(run, bold=None, italic=None, underline=None):
 
 
 def _write_mixed_text_to_paragraph(p, text, mode="unicode", bold=None, italic=None, underline=None):
-    """Ghi text (có thể chứa LaTeX) vào paragraph theo chế độ unicode hoặc equation."""
     if mode == "unicode":
         converted = convert_text_latex_to_unicode(text)
         r = p.add_run(converted)
@@ -278,11 +322,38 @@ def _write_mixed_text_to_paragraph(p, text, mode="unicode", bold=None, italic=No
         apply_standard_run_font(r, bold=bold, italic=italic, underline=underline)
 
 
+def _omml_to_unicode_text(omml_elem):
+    parts = []
+    for node in omml_elem.iter():
+        if node.tag == f"{{{M_NS}}}t" and node.text:
+            parts.append(node.text)
+    return "".join(parts).strip()
+
+
+def _paragraph_has_bullet(p):
+    pPr = p._p.find(qn("w:pPr"))
+    return pPr is not None and pPr.find(qn("w:numPr")) is not None
+
+
+def _convert_bullet_to_plain_text(p):
+    pPr = p._p.find(qn("w:pPr"))
+    if pPr is not None:
+        numPr = pPr.find(qn("w:numPr"))
+        if numPr is not None:
+            pPr.remove(numPr)
+    first_text = p.text.lstrip()
+    if not first_text.startswith(("•", "-", "*")):
+        bullet_r = p.add_run("• ")
+        apply_standard_run_font(bullet_r)
+        p._p.insert(1 if pPr is not None else 0, bullet_r._r)
+
+
 def _extract_runs_from_html_node(node, bold=False, italic=False, underline=False):
-    """Đệ quy đọc các thẻ HTML để giữ nguyên bold/italic/underline từng đoạn chữ."""
     runs = []
     if isinstance(node, NavigableString):
         txt = str(node)
+        # Bỏ các ký tự xuống dòng rác bên trong HTML nguồn của Word
+        txt = re.sub(r"[\r\n\t]+", " ", txt)
         if txt:
             runs.append((txt, bold, italic, underline))
         return runs
@@ -292,10 +363,10 @@ def _extract_runs_from_html_node(node, bold=False, italic=False, underline=False
         runs.append(("\n", bold, italic, underline))
         return runs
 
-    style = (node.get("style") or "").lower()
-    b = bold or tag in ("b", "strong") or ("font-weight:bold" in style.replace(" ", "")) or ("font-weight:700" in style.replace(" ", ""))
-    it = italic or tag in ("i", "em") or ("font-style:italic" in style.replace(" ", ""))
-    ul = underline or tag == "u" or ("text-decoration:underline" in style.replace(" ", ""))
+    style = (node.get("style") or "").lower().replace(" ", "")
+    b = bold or tag in ("b", "strong") or ("font-weight:bold" in style) or ("font-weight:700" in style)
+    it = italic or tag in ("i", "em") or ("font-style:italic" in style)
+    ul = underline or tag == "u" or ("text-decoration:underline" in style)
 
     for child in node.children:
         runs.extend(_extract_runs_from_html_node(child, bold=b, italic=it, underline=ul))
@@ -303,15 +374,16 @@ def _extract_runs_from_html_node(node, bold=False, italic=False, underline=False
 
 
 def create_formatted_docx_from_rich_html(rich_html, mode="unicode"):
-    """Chuyển HTML từ ô contenteditable sang file .docx, giữ nguyên in đậm/nghiêng/gạch chân/hoa/thường."""
+    rich_html = _clean_word_equation_html(rich_html)
     soup = BeautifulSoup(rich_html, "html.parser")
-    doc = Document()
+    for c in soup.find_all(string=lambda text: isinstance(text, Comment)):
+        c.extract()
 
+    doc = Document()
     block_tags = {"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
 
     def handle_block(elem, is_list_item=False):
         runs = _extract_runs_from_html_node(elem)
-        # Gộp & tách theo \n nếu có thẻ <br>
         lines = [[]]
         for txt, b, it, ul in runs:
             parts = txt.split("\n")
@@ -322,17 +394,16 @@ def create_formatted_docx_from_rich_html(rich_html, mode="unicode"):
                     lines.append([])
 
         for line_idx, line_runs in enumerate(lines):
-            if not line_runs:
+            combined = "".join(t for t, _, _, _ in line_runs).strip()
+            if not combined:
                 continue
             p = doc.add_paragraph()
             apply_standard_paragraph_format(p)
             if is_list_item and line_idx == 0:
-                first_txt = line_runs[0][0].lstrip()
-                if not first_txt.startswith(("•", "-", "*")):
+                if not combined.startswith(("•", "-", "*")):
                     bullet_run = p.add_run("• ")
                     apply_standard_run_font(bullet_run)
             for txt, b, it, ul in line_runs:
-                # Hỗ trợ thêm trường hợp người dùng dán có dấu **...**
                 if "**" in txt or "__" in txt:
                     for seg, mb, mit, mul in _parse_inline_markdown(txt):
                         _write_mixed_text_to_paragraph(
@@ -395,7 +466,6 @@ def create_formatted_docx_from_rich_html(rich_html, mode="unicode"):
 
 
 def create_formatted_docx_from_text(text, mode="unicode"):
-    """Tạo file .docx từ text thuần hoặc trích từ PDF (tự xử lý **đậm**, *nghiêng*, __gạch chân__)."""
     doc = Document()
     for line in text.splitlines():
         if not line.strip():
@@ -416,7 +486,6 @@ def create_formatted_docx_from_text(text, mode="unicode"):
 
 
 def build_html_from_docx_bytes(docx_bytes):
-    """Tạo HTML Unicode chuẩn: giãn dòng đơn, không cách đoạn (mso-para-margin:0pt), giữ màu emoji."""
     doc = Document(io.BytesIO(docx_bytes))
     p_style = (
         "font-family:'Times New Roman', serif; font-size:13pt; "
@@ -447,85 +516,14 @@ def build_html_from_docx_bytes(docx_bytes):
     return "\n".join(html_parts)
 
 
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-
-M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
-
-
-def apply_standard_paragraph_format(paragraph):
-    """Ép XML: Times New Roman 13, giãn dòng đơn (line=240, lineRule=auto), không space before/after, không thụt lề kể cả bullets."""
-    fmt = paragraph.paragraph_format
-    fmt.line_spacing = 1.0
-    fmt.space_before = Pt(0)
-    fmt.space_after = Pt(0)
-    fmt.left_indent = Pt(0)
-    fmt.right_indent = Pt(0)
-    fmt.first_line_indent = Pt(0)
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-
-    pPr = paragraph._p.get_or_add_pPr()
-    # Ghi đè trực tiếp w:spacing để Word không kế thừa spaceBefore/spaceAfter từ style gốc
-    for tag in ("w:spacing", "w:ind"):
-        old = pPr.find(qn(tag))
-        if old is not None:
-            pPr.remove(old)
-    spacing = OxmlElement("w:spacing")
-    spacing.set(qn("w:before"), "0")
-    spacing.set(qn("w:after"), "0")
-    spacing.set(qn("w:line"), "240")       # 240 = Single (1.0)
-    spacing.set(qn("w:lineRule"), "auto")
-    pPr.append(spacing)
-
-    ind = OxmlElement("w:ind")
-    ind.set(qn("w:left"), "0")
-    ind.set(qn("w:right"), "0")
-    ind.set(qn("w:firstLine"), "0")
-    ind.set(qn("w:hanging"), "0")
-    pPr.append(ind)
-
-
-def _omml_to_unicode_text(omml_elem):
-    """Trích xuất văn bản bên trong Word Equation (m:oMath) sang chuỗi Unicode đơn giản."""
-    parts = []
-    for node in omml_elem.iter():
-        if node.tag == f"{{{M_NS}}}t" and node.text:
-            parts.append(node.text)
-    return "".join(parts).strip()
-
-
-def _paragraph_has_bullet(p):
-    """Kiểm tra paragraph có phải bullet/numbering gốc của Word (w:numPr) hay không."""
-    pPr = p._p.find(qn("w:pPr"))
-    return pPr is not None and pPr.find(qn("w:numPr")) is not None
-
-
-def _convert_bullet_to_plain_text(p):
-    """Bỏ w:numPr (tránh khoảng tab stop rộng của Word) và chèn trực tiếp '• ' ở đầu dòng."""
-    pPr = p._p.find(qn("w:pPr"))
-    if pPr is not None:
-        numPr = pPr.find(qn("w:numPr"))
-        if numPr is not None:
-            pPr.remove(numPr)
-    first_text = p.text.lstrip()
-    if not first_text.startswith(("•", "-", "*")):
-        bullet_r = p.add_run("• ")
-        apply_standard_run_font(bullet_r)
-        # Đưa '• ' lên ngay sau w:pPr (đầu paragraph)
-        p._p.insert(1 if pPr is not None else 0, bullet_r._r)
-
-
 def format_docx_preserve_styles(file_bytes, mode="unicode"):
-    """Chuẩn hóa file .docx: ép dòng đơn, đổi bullet tự động thành '• ', hỗ trợ tách bản Unicode & Equation."""
     doc = Document(io.BytesIO(file_bytes))
 
     def process_paragraph(p):
-        is_bullet = _paragraph_has_bullet(p)
-        if is_bullet:
+        if _paragraph_has_bullet(p):
             _convert_bullet_to_plain_text(p)
         apply_standard_paragraph_format(p)
 
-        # Nếu là bản Unicode: chuyển mọi m:oMath (Word Equation có sẵn) thành văn bản Unicode
         if mode == "unicode":
             for tag_name in (f"{{{M_NS}}}oMathPara", f"{{{M_NS}}}oMath"):
                 for om in list(p._p.findall(tag_name)):

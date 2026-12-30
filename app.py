@@ -230,52 +230,63 @@ def _parse_inline_markdown(text):
     return tokens or [("", False, False, False)]
 
 
+def _find_local(node, name):
+    """Tìm thẻ con đầu tiên có localname == name (bất kể bọc trong span/i/namespace nào)."""
+    for el in node.iter():
+        if isinstance(el.tag, str) and el is not node and etree.QName(el).localname == name:
+            return el
+    return None
+
+
 def _omml_node_to_unicode(node):
-    """Duyệt cây XML <m:oMath> bằng lxml để chuyển sang Unicode chuẩn xác."""
+    """Duyệt cây XML <m:oMath> bằng lxml (xử lý được cả HTML rác bọc quanh của MS Word)."""
     tag = etree.QName(node).localname if isinstance(node.tag, str) else ""
 
     if tag == "t":
         return node.text or ""
     if tag == "r":
-        return "".join((t.text or "") for t in node.iter(f"{{{M_NS}}}t"))
-    if tag in ("oMathPara", "oMath", "e", "mrow"):
+        return "".join((t.text or "") for t in node.iter() if isinstance(t.tag, str) and etree.QName(t).localname == "t")
+    if tag in ("oMathPara", "oMath", "e", "mrow", "num", "den", "sub", "sup"):
         return "".join(_omml_node_to_unicode(c) for c in node)
     if tag == "f":
-        num = node.find(f"{{{M_NS}}}num")
-        den = node.find(f"{{{M_NS}}}den")
+        num = _find_local(node, "num")
+        den = _find_local(node, "den")
         n_txt = _omml_node_to_unicode(num) if num is not None else ""
         d_txt = _omml_node_to_unicode(den) if den is not None else ""
         return f"({n_txt})/({d_txt})"
     if tag == "sSup":
-        e = node.find(f"{{{M_NS}}}e")
-        sup = node.find(f"{{{M_NS}}}sup")
+        e = _find_local(node, "e")
+        sup = _find_local(node, "sup")
         e_txt = _omml_node_to_unicode(e) if e is not None else ""
         s_txt = _omml_node_to_unicode(sup) if sup is not None else ""
         return e_txt + s_txt.translate(SUP_MAP)
     if tag == "sSub":
-        e = node.find(f"{{{M_NS}}}e")
-        sub = node.find(f"{{{M_NS}}}sub")
+        e = _find_local(node, "e")
+        sub = _find_local(node, "sub")
         e_txt = _omml_node_to_unicode(e) if e is not None else ""
         s_txt = _omml_node_to_unicode(sub) if sub is not None else ""
         return e_txt + s_txt.translate(SUB_MAP)
     if tag == "sSubSup":
-        e = node.find(f"{{{M_NS}}}e")
-        sub = node.find(f"{{{M_NS}}}sub")
-        sup = node.find(f"{{{M_NS}}}sup")
+        e = _find_local(node, "e")
+        sub = _find_local(node, "sub")
+        sup = _find_local(node, "sup")
         e_txt = _omml_node_to_unicode(e) if e is not None else ""
         sb_txt = _omml_node_to_unicode(sub) if sub is not None else ""
         sp_txt = _omml_node_to_unicode(sup) if sup is not None else ""
         return e_txt + sb_txt.translate(SUB_MAP) + sp_txt.translate(SUP_MAP)
     if tag == "nary":
-        pr = node.find(f"{{{M_NS}}}naryPr")
+        pr = _find_local(node, "naryPr")
         sym = "∑"
         if pr is not None:
-            ch = pr.find(f"{{{M_NS}}}chr")
-            if ch is not None and ch.get(f"{{{M_NS}}}val"):
-                sym = ch.get(f"{{{M_NS}}}val")
-        sub = node.find(f"{{{M_NS}}}sub")
-        sup = node.find(f"{{{M_NS}}}sup")
-        e = node.find(f"{{{M_NS}}}e")
+            ch = _find_local(pr, "chr")
+            if ch is not None:
+                for k, v in ch.attrib.items():
+                    if k.endswith("val"):
+                        sym = v
+                        break
+        sub = _find_local(node, "sub")
+        sup = _find_local(node, "sup")
+        e = _find_local(node, "e")
         sb_txt = _omml_node_to_unicode(sub) if sub is not None else ""
         sp_txt = _omml_node_to_unicode(sup) if sup is not None else ""
         e_txt = _omml_node_to_unicode(e) if e is not None else ""
@@ -286,11 +297,9 @@ def _omml_node_to_unicode(node):
             res += sp_txt.translate(SUP_MAP)
         return f"{res} {e_txt}".strip()
     if tag == "rad":
-        e = node.find(f"{{{M_NS}}}e")
+        e = _find_local(node, "e")
         e_txt = _omml_node_to_unicode(e) if e is not None else ""
         return f"√({e_txt})"
-    if tag in ("num", "den", "sub", "sup"):
-        return "".join(_omml_node_to_unicode(c) for c in node)
     return "".join(_omml_node_to_unicode(c) for c in node)
 
 

@@ -8,7 +8,7 @@ from docx import Document
 from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from pypdf import PdfReader
-from bs4 import BeautifulSoup, NavigableString
+from bs4 import BeautifulSoup, NavigableString, Comment
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 # Hỗ trợ chuyển LaTeX -> Word Equation (OMML)
@@ -629,18 +629,6 @@ with tab1:
 
 # -------------------- TAB 2 --------------------
 with tab2:
-    st.markdown("### 📄 Định dạng văn bản chuẩn")
-    st.caption("Times New Roman 13 • Giãn dòng đơn (1.0) • Canh đều 2 bên • Không thụt lề (kể cả bullets) • Giữ nguyên in đậm/nghiêng/hoa/thường gốc")
-
-    uploaded_file = st.file_uploader(
-        "📤 Tải file Word (.docx) hoặc PDF (.pdf)",
-        type=["docx", "pdf"],
-        key="fmt_upload"
-    )
-
-    st.markdown("**✏️ Hoặc dán trực tiếp văn bản vào khung Rich Text bên dưới** *(giữ nguyên đậm, nghiêng, gạch chân, emoji màu, bullets & công thức)*:")
-    st.caption("Mẹo: Sau khi dán vào khung, bấm **📋 Chép mã HTML đã dán** → dán (`Ctrl+V`) vào ô bên dưới → nhấn **⚙️ Chuẩn hóa & Tạo file Word**.")
-
     rich_editor_html = """
     <div style="border:1px solid #ccc; border-radius:6px; padding:10px; background:#ffffff;">
         <div style="margin-bottom:8px; display:flex; gap:8px; align-items:center;">
@@ -660,18 +648,24 @@ with tab2:
     function copyRichHtml() {
         const htmlContent = document.getElementById('rich-input').innerHTML;
         navigator.clipboard.writeText(htmlContent).then(() => {
-            document.getElementById('msg').innerText = "✅ Đã chép! Hãy dán (Ctrl+V) vào ô bên dưới rồi nhấn Chuẩn hóa.";
+            document.getElementById('msg').innerText = "✅ Đã chép!";
         });
     }
     </script>
     """
-    components.html(rich_editor_html, height=300)
+    components.html(rich_editor_html, height=295)
 
     pasted_payload = st.text_area(
-        "📥 Dán mã HTML (từ nút xanh ở trên) HOẶC dán văn bản thuần / mã LaTeX vào đây:",
-        height=120,
+        "Dán mã HTML hoặc văn bản / LaTeX:",
+        height=110,
         placeholder="Dán nội dung vào đây...",
         key="fmt_text_input"
+    )
+
+    uploaded_file = st.file_uploader(
+        "📤 Tải file Word (.docx) hoặc PDF (.pdf)",
+        type=["docx", "pdf"],
+        key="fmt_upload"
     )
 
     if st.button("⚙️ Chuẩn hóa & Tạo file Word", type="primary", key="fmt_run"):
@@ -686,26 +680,25 @@ with tab2:
             if uploaded_file.name.lower().endswith(".docx"):
                 docx_unicode = format_docx_preserve_styles(file_bytes, mode="unicode")
                 docx_equation = format_docx_preserve_styles(file_bytes, mode="equation")
-                st.success("Đã chuẩn hóa file Word và tạo đủ 2 phiên bản (Unicode & Equation).")
+                st.success("Đã chuẩn hóa file Word (Unicode & Equation).")
             elif uploaded_file.name.lower().endswith(".pdf"):
                 extracted = extract_text_from_pdf(file_bytes)
                 if not extracted.strip():
-                    st.warning("Không trích xuất được nội dung văn bản từ file PDF này.")
+                    st.warning("Không trích xuất được văn bản từ file PDF.")
                 else:
                     docx_unicode = create_formatted_docx_from_text(extracted, mode="unicode")
                     docx_equation = create_formatted_docx_from_text(extracted, mode="equation")
-                    st.success("Đã trích xuất PDF và tạo đủ 2 phiên bản (Unicode & Equation).")
+                    st.success("Đã trích xuất PDF (Unicode & Equation).")
         elif pasted_payload.strip():
-            # Tự nhận diện nội dung dán là HTML (Rich Text) hay văn bản thuần
-            if "<" in pasted_payload and ">" in pasted_payload and any(t in pasted_payload.lower() for t in ("<b", "<strong", "<p", "<div", "<span", "<li", "<i", "<u", "<br")):
+            if "<" in pasted_payload and ">" in pasted_payload and any(t in pasted_payload.lower() for t in ("<b", "<strong", "<p", "<div", "<span", "<li", "<i", "<u", "<br", "msequation")):
                 docx_unicode = create_formatted_docx_from_rich_html(pasted_payload, mode="unicode")
                 docx_equation = create_formatted_docx_from_rich_html(pasted_payload, mode="equation")
             else:
                 docx_unicode = create_formatted_docx_from_text(pasted_payload, mode="unicode")
                 docx_equation = create_formatted_docx_from_text(pasted_payload, mode="equation")
-            st.success("Đã định dạng văn bản và tạo đủ 2 phiên bản (Unicode & Equation).")
+            st.success("Đã định dạng văn bản (Unicode & Equation).")
         else:
-            st.warning("Vui lòng tải file Word/PDF hoặc dán văn bản trước khi nhấn nút.")
+            st.warning("Vui lòng dán văn bản hoặc tải file lên.")
 
         if docx_unicode is not None:
             st.session_state["fmt_docx_unicode"] = docx_unicode
@@ -714,15 +707,13 @@ with tab2:
             st.session_state["fmt_html"] = build_html_from_docx_bytes(docx_unicode)
 
     if "fmt_docx_unicode" in st.session_state:
-        st.markdown("### ✅ Kết quả đã định dạng (hiển thị Unicode)")
-
         preview_html = f"""
         <div style="border: 1px solid #ddd; border-radius: 5px; padding: 12px; background-color: #ffffff;">
             <div id="fmt-content" style="max-height: 260px; overflow-y: auto; margin-bottom: 10px; color: #000;">
                 {st.session_state["fmt_html"]}
             </div>
             <button id="btn-copy-fmt" onclick="copyFormatted()" style="cursor:pointer; background-color:#4CAF50; color:white; border:none; padding:6px 14px; border-radius:4px; font-size: 14px;">
-                📋 Copy văn bản đã định dạng (Unicode)
+                📋 Copy (Unicode)
             </button>
         </div>
         <script>
@@ -737,7 +728,7 @@ with tab2:
             sel.removeAllRanges();
             const btn = document.getElementById("btn-copy-fmt");
             btn.innerText = "✅ Đã copy!";
-            setTimeout(() => {{ btn.innerText = "📋 Copy văn bản đã định dạng (Unicode)"; }}, 2000);
+            setTimeout(() => {{ btn.innerText = "📋 Copy (Unicode)"; }}, 2000);
         }}
         </script>
         """
@@ -746,7 +737,7 @@ with tab2:
         col1, col2 = st.columns(2)
         with col1:
             st.download_button(
-                label="📥 Tải file Word (Bản Unicode)",
+                label="📥 Tải file Word (Unicode)",
                 data=st.session_state["fmt_docx_unicode"],
                 file_name=f"{st.session_state['fmt_base_name']}_Unicode.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -754,7 +745,7 @@ with tab2:
             )
         with col2:
             st.download_button(
-                label="📥 Tải file Word (Bản Equation)",
+                label="📥 Tải file Word (Equation)",
                 data=st.session_state["fmt_docx_equation"],
                 file_name=f"{st.session_state['fmt_base_name']}_Equation.docx",
                 mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",

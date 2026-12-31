@@ -913,11 +913,21 @@ with tab2:
             }
             return inner;
         }
-        return walk(root, false)
+        const lines = walk(root, false)
             .split('\n')
             .map(l => l.replace(/ {2,}/g, ' ').trim())
-            .filter(l => l.length > 0)
-            .join('\n');
+            .filter(l => l.length > 0);
+
+        const merged = [];
+        for (let i = 0; i < lines.length; i++) {
+            if (/^[•·▪\-–]$/.test(lines[i]) && i + 1 < lines.length) {
+                merged.push(lines[i] + ' ' + lines[i + 1]);
+                i++;
+            } else {
+                merged.push(lines[i]);
+            }
+        }
+        return merged.join('\n');
     }
 
     function formatNow() {

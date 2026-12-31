@@ -805,62 +805,54 @@ with tab2:
 
     function ommlToUnicode(xmlStr) {
         try {
-            let s = xmlStr.replace(/<\/?(?!m:|w:)[a-zA-Z0-9]+[^>]*>/g, '');
-            s = s.replace(/\s+xmlns(?::[a-zA-Z0-9]+)?="[^"]*"/g, '');
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(
-                '<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + s + '</root>',
-                'text/xml'
-            );
+            // Đổi tên thẻ m:xxx -> data-tag để trình duyệt parse HTML thoải mái không bị lỗi XML namespace
+            let s = xmlStr
+                .replace(/<(\/?)m:([a-zA-Z0-9]+)/gi, '<$1omml-$2')
+                .replace(/<(\/?)w:[a-zA-Z0-9]+[^>]*>/gi, '')
+                .replace(/m:val=/gi, 'data-val=');
+            const tmp = document.createElement('div');
+            tmp.innerHTML = s;
 
-            function findDeep(node, name) {
-                const all = node.getElementsByTagName('*');
-                for (let i = 0; i < all.length; i++) {
-                    if (all[i].localName === name) return all[i];
+            function findDirect(node, tag) {
+                for (let i = 0; i < node.children.length; i++) {
+                    if (node.children[i].tagName.toLowerCase() === tag) return node.children[i];
                 }
-                return null;
+                return node.querySelector(tag);
             }
 
             function walk(node) {
-                if (!node || node.nodeType === 3) return '';
-                const tag = node.localName || '';
-                if (tag === 't') return node.textContent || '';
-                if (tag === 'r') {
-                    return Array.from(node.getElementsByTagName('*'))
-                        .filter(el => el.localName === 't')
-                        .map(el => el.textContent)
-                        .join('');
+                if (!node) return '';
+                if (node.nodeType === 3) return node.nodeValue || '';
+                const tag = (node.tagName || '').toLowerCase();
+                if (tag === 'omml-t') return node.textContent || '';
+                if (tag === 'omml-f') {
+                    const num = findDirect(node, 'omml-num');
+                    const den = findDirect(node, 'omml-den');
+                    return '(' + walk(num) + ')/(' + walk(den) + ')';
                 }
-                if (['root','oMathPara','oMath','e','mrow','num','den','sub','sup'].includes(tag)) {
-                    return Array.from(node.childNodes).map(walk).join('');
+                if (tag === 'omml-ssup') {
+                    return walk(findDirect(node, 'omml-e')) + toSup(walk(findDirect(node, 'omml-sup')));
                 }
-                if (tag === 'f') {
-                    return '(' + walk(findDeep(node, 'num')) + ')/(' + walk(findDeep(node, 'den')) + ')';
+                if (tag === 'omml-ssub') {
+                    return walk(findDirect(node, 'omml-e')) + toSub(walk(findDirect(node, 'omml-sub')));
                 }
-                if (tag === 'sSup') {
-                    return walk(findDeep(node, 'e')) + toSup(walk(findDeep(node, 'sup')));
+                if (tag === 'omml-ssubsup') {
+                    return walk(findDirect(node, 'omml-e')) + toSub(walk(findDirect(node, 'omml-sub'))) + toSup(walk(findDirect(node, 'omml-sup')));
                 }
-                if (tag === 'sSub') {
-                    return walk(findDeep(node, 'e')) + toSub(walk(findDeep(node, 'sub')));
+                if (tag === 'omml-nary') {
+                    const chr = node.querySelector('omml-chr');
+                    const sym = (chr && chr.getAttribute('data-val')) || '∑';
+                    return (sym + toSub(walk(findDirect(node, 'omml-sub'))) + toSup(walk(findDirect(node, 'omml-sup'))) + ' ' + walk(findDirect(node, 'omml-e'))).trim();
                 }
-                if (tag === 'sSubSup') {
-                    return walk(findDeep(node, 'e')) + toSub(walk(findDeep(node, 'sub'))) + toSup(walk(findDeep(node, 'sup')));
+                if (tag === 'omml-rad') {
+                    return '√(' + walk(findDirect(node, 'omml-e')) + ')';
                 }
-                if (tag === 'nary') {
-                    const pr = findDeep(node, 'naryPr');
-                    let sym = '∑';
-                    if (pr) {
-                        const ch = findDeep(pr, 'chr');
-                        if (ch) sym = ch.getAttribute('m:val') || sym;
-                    }
-                    return (sym + toSub(walk(findDeep(node, 'sub'))) + toSup(walk(findDeep(node, 'sup'))) + ' ' + walk(findDeep(node, 'e'))).trim();
-                }
-                if (tag === 'rad') {
-                    return '√(' + walk(findDeep(node, 'e')) + ')';
+                if (tag === 'omml-rpr' || tag === 'omml-npr' || tag === 'omml-narypr' || tag === 'omml-fpr') {
+                    return '';
                 }
                 return Array.from(node.childNodes).map(walk).join('');
             }
-            return walk(doc.documentElement).replace(/\s+/g, ' ').trim();
+            return walk(tmp).replace(/\s+/g, ' ').trim();
         } catch (err) {
             return '';
         }

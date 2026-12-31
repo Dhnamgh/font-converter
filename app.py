@@ -756,11 +756,14 @@ with tab2:
     one_step_html = r"""
     <div style="border:1px solid #ccc; border-radius:6px; padding:12px; background:#ffffff; font-family:'Times New Roman', serif;">
         <div style="margin-bottom:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button id="btn-format" type="button" onclick="formatNow()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">
+            <button id="btn-format" type="button" onclick="formatNow()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:8px 14px; border-radius:4px; font-size:13px; font-weight:bold;">
                 ⚡ Chuẩn hóa
             </button>
-            <button id="btn-copy" type="button" onclick="copyBox()" style="display:none; cursor:pointer; background-color:#16A34A; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">
-                📋 Copy kết quả
+            <button id="btn-copy-word" type="button" onclick="copyForWord()" style="display:none; cursor:pointer; background-color:#16A34A; color:white; border:none; padding:8px 14px; border-radius:4px; font-size:13px; font-weight:bold;">
+                📋 Copy cho Word
+            </button>
+            <button id="btn-copy-fb" type="button" onclick="copyForFanpage()" style="display:none; cursor:pointer; background-color:#1877F2; color:white; border:none; padding:8px 14px; border-radius:4px; font-size:13px; font-weight:bold;">
+                📱 Copy cho Fanpage
             </button>
             <button type="button" onclick="clearAll()" style="cursor:pointer; background-color:#6B7280; color:white; border:none; padding:8px 12px; border-radius:4px; font-size:13px;">
                 🗑️ Xóa
@@ -775,115 +778,28 @@ with tab2:
     </div>
 
     <script>
-    const SUP_MAP = {'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','=':'⁼','(':'⁽',')':'⁾','n':'ⁿ','r':'ʳ'};
-    const SUB_MAP = {'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉','+':'₊','-':'₋','=':'₌','(':'₍',')':'₎','i':'ᵢ','n':'ₙ','r':'ᵣ','x':'ₓ','a':'ₐ','e':'ₑ','o':'ₒ'};
+    const BOLD_LATIN = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const BOLD_MATH = Array.from("𝐀𝐁𝐂𝐃𝐄𝐅𝐆𝐇𝐈𝐉𝐊𝐋𝐌𝐍𝐎𝐏𝐐𝐑𝐒𝐓𝐔𝐕𝐖𝐗𝐘𝐙𝐚𝐛𝐜𝐝𝐞𝐟𝐠𝐡𝐢𝐣𝐤𝐥𝐦𝐧𝐨𝐩𝐪𝐫𝐬𝐭𝐮𝐯𝐰𝐱𝐲𝐳𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗");
+    const BOLD_MAP = {};
+    for (let i = 0; i < BOLD_LATIN.length; i++) BOLD_MAP[BOLD_LATIN[i]] = BOLD_MATH[i];
 
-    function toSup(s) { return Array.from(s || '').map(c => SUP_MAP[c] || c).join(''); }
-    function toSub(s) { return Array.from(s || '').map(c => SUB_MAP[c] || c).join(''); }
+    function toUnicodeBold(text) {
+        return Array.from(text).map(c => BOLD_MAP[c] || c).join('');
+    }
 
     function setStatus(text, isError) {
         const bar = document.getElementById('status-bar');
         bar.style.display = 'block';
         bar.textContent = text;
-        if (isError) {
-            bar.style.background = '#FEF2F2';
-            bar.style.borderColor = '#EF4444';
-            bar.style.color = '#991B1B';
-        } else {
-            bar.style.background = '#ECFDF5';
-            bar.style.borderColor = '#10B981';
-            bar.style.color = '#065F46';
-        }
-    }
-
-    function ommlToUnicode(xmlStr) {
-        try {
-            let s = xmlStr.replace(/<\/?(?!m:|w:)[a-zA-Z0-9]+[^>]*>/g, '');
-            s = s.replace(/\s+xmlns(?::[a-zA-Z0-9]+)?="[^"]*"/g, '');
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(
-                '<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + s + '</root>',
-                'text/xml'
-            );
-
-            function walk(node) {
-                if (!node || node.nodeType === 3) return '';
-                const tag = node.localName || '';
-                if (tag === 't') return node.textContent || '';
-                if (tag === 'r') {
-                    return Array.from(node.getElementsByTagName('*'))
-                        .filter(el => el.localName === 't')
-                        .map(el => el.textContent)
-                        .join('');
-                }
-                if (['root','oMathPara','oMath','e','mrow','num','den','sub','sup'].includes(tag)) {
-                    return Array.from(node.childNodes).map(walk).join('');
-                }
-                const findChild = (name) => Array.from(node.childNodes).find(c => c.localName === name) || null;
-                if (tag === 'f') return '(' + walk(findChild('num')) + ')/(' + walk(findChild('den')) + ')';
-                if (tag === 'sSup') return walk(findChild('e')) + toSup(walk(findChild('sup')));
-                if (tag === 'sSub') return walk(findChild('e')) + toSub(walk(findChild('sub')));
-                if (tag === 'sSubSup') return walk(findChild('e')) + toSub(walk(findChild('sub'))) + toSup(walk(findChild('sup')));
-                if (tag === 'nary') {
-                    const pr = findChild('naryPr');
-                    let sym = '∑';
-                    if (pr) {
-                        const ch = Array.from(pr.childNodes).find(c => c.localName === 'chr');
-                        if (ch) sym = ch.getAttribute('m:val') || sym;
-                    }
-                    return (sym + toSub(walk(findChild('sub'))) + toSup(walk(findChild('sup'))) + ' ' + walk(findChild('e'))).trim();
-                }
-                if (tag === 'rad') return '√(' + walk(findChild('e')) + ')';
-                return Array.from(node.childNodes).map(walk).join('');
-            }
-            return walk(doc.documentElement).replace(/\s+/g, ' ').trim();
-        } catch (err) {
-            return '';
-        }
+        bar.style.background = isError ? '#FEF2F2' : '#ECFDF5';
+        bar.style.borderColor = isError ? '#EF4444' : '#10B981';
+        bar.style.color = isError ? '#991B1B' : '#065F46';
     }
 
     function cleanWordHtml(html) {
-        // Bỏ khối XML ẩn của msEquation (tránh sinh ra chữ "∑ ()/()" trùng với hình công thức)
         let out = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>[\s\S]*?<!\[endif\]-->/gi, '');
         out = out.replace(/<!--[\s\S]*?-->/g, '');
         return out;
-    }
-
-    function wrapEmojiColor(root) {
-        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
-        const nodes = [];
-        let n;
-        while ((n = walker.nextNode())) {
-            nodes.push(n);
-        }
-        nodes.forEach(tNode => {
-            const val = tNode.nodeValue || '';
-            let hasEmoji = false;
-            for (const ch of val) {
-                if (ch.codePointAt(0) > 0x2600) { hasEmoji = true; break; }
-            }
-            if (!hasEmoji) return;
-            const frag = document.createDocumentFragment();
-            for (const ch of val) {
-                if (ch.codePointAt(0) > 0x2600) {
-                    const sp = document.createElement('span');
-                    sp.setAttribute(
-                        'style',
-                        "font-family:'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif;" +
-                        "mso-ascii-font-family:'Segoe UI Emoji';" +
-                        "mso-hansi-font-family:'Segoe UI Emoji';" +
-                        "mso-fareast-font-family:'Segoe UI Emoji';" +
-                        "mso-bidi-font-family:'Segoe UI Emoji';" +
-                        "font-weight:normal; font-style:normal; color:initial;"
-                    );
-                    sp.textContent = ch;
-                    frag.appendChild(sp);
-                } else {
-                    frag.appendChild(document.createTextNode(ch));
-                }
-            }
-            tNode.parentNode.replaceChild(frag, tNode);
-        });
     }
 
     function normalizeHtml(rawHtml) {
@@ -897,9 +813,8 @@ with tab2:
             li.parentNode.replaceChild(p, li);
         });
 
-        const pStyle = "font-family:'Times New Roman', serif; font-size:13pt; line-height:100%; mso-line-height-rule:exactly; text-align:justify; margin:0pt; margin-top:0pt; margin-bottom:0pt; margin-left:0pt; margin-right:0pt; mso-para-margin:0pt; mso-para-margin-top:0pt; mso-para-margin-bottom:0pt; text-indent:0pt; padding:0pt;";
-        const blocks = tmp.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6');
-        blocks.forEach(b => {
+        const pStyle = "font-family:'Times New Roman', serif; font-size:13pt; line-height:100%; mso-line-height-rule:exactly; text-align:justify; margin:0pt; mso-para-margin:0pt; text-indent:0pt; padding:0pt;";
+        tmp.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6').forEach(b => {
             b.removeAttribute('class');
             b.setAttribute('style', pStyle);
             b.innerHTML = b.innerHTML
@@ -912,45 +827,73 @@ with tab2:
         while ((tNode = walker.nextNode())) {
             tNode.nodeValue = tNode.nodeValue.replace(/[\r\n\t\xa0]+/g, ' ').replace(/ {2,}/g, ' ');
         }
-        wrapEmojiColor(tmp);
         return tmp.innerHTML;
     }
 
-    function formatNow() {
-        try {
-            const box = document.getElementById('rich-input');
-            if (!box.innerText.trim() && !box.innerHTML.trim()) {
-                setStatus('⚠️ Vui lòng dán nội dung vào khung trước khi bấm Chuẩn hóa.', true);
-                document.getElementById('btn-copy').style.display = 'none';
-                return;
+    function extractFanpageText(root) {
+        function walk(node, isBold) {
+            if (node.nodeType === 3) {
+                const txt = node.nodeValue || '';
+                return isBold ? toUnicodeBold(txt) : txt;
             }
-            box.innerHTML = normalizeHtml(box.innerHTML);
-            document.getElementById('btn-copy').style.display = 'inline-block';
-            setStatus('✅ Đã chuẩn hóa xong! Bấm "Copy kết quả" để dán vào Word/Zalo/Facebook.', false);
-        } catch (err) {
-            setStatus('❌ Có lỗi khi chuẩn hóa: ' + err.message, true);
+            if (node.nodeType !== 1) return '';
+            const tag = node.tagName.toLowerCase();
+            if (tag === 'br') return '\n';
+            const style = (node.getAttribute('style') || '').toLowerCase();
+            const boldHere = isBold || tag === 'b' || tag === 'strong' || tag.match(/^h[1-6]$/) || style.includes('font-weight:bold') || style.includes('font-weight:700');
+            const inner = Array.from(node.childNodes).map(c => walk(c, boldHere)).join('');
+            if (['p','div','li','h1','h2','h3','h4','h5','h6'].includes(tag)) {
+                return inner.trim() + '\n';
+            }
+            return inner;
         }
+        return walk(root, false)
+            .split('\n')
+            .map(l => l.replace(/ {2,}/g, ' ').trim())
+            .filter(l => l.length > 0)
+            .join('\n');
     }
 
-    function copyBox() {
-        try {
-            const box = document.getElementById('rich-input');
-            const range = document.createRange();
-            range.selectNodeContents(box);
-            const sel = window.getSelection();
-            sel.removeAllRanges();
-            sel.addRange(range);
-            document.execCommand('copy');
-            sel.removeAllRanges();
-            setStatus('✅ Đã copy vào bộ nhớ tạm! Nhấn Ctrl+V để dán.', false);
-        } catch (err) {
-            setStatus('❌ Không thể copy tự động: ' + err.message, true);
+    function formatNow() {
+        const box = document.getElementById('rich-input');
+        if (!box.innerText.trim() && !box.innerHTML.trim()) {
+            setStatus('⚠️ Vui lòng dán nội dung vào khung trước khi bấm Chuẩn hóa.', true);
+            return;
         }
+        box.innerHTML = normalizeHtml(box.innerHTML);
+        document.getElementById('btn-copy-word').style.display = 'inline-block';
+        document.getElementById('btn-copy-fb').style.display = 'inline-block';
+        setStatus('✅ Đã chuẩn hóa xong! Chọn "Copy cho Word" hoặc "Copy cho Fanpage".', false);
+    }
+
+    function copyForWord() {
+        const box = document.getElementById('rich-input');
+        const range = document.createRange();
+        range.selectNodeContents(box);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('copy');
+        sel.removeAllRanges();
+        setStatus('✅ Đã copy cho Word! Nhấn Ctrl+V để dán.', false);
+    }
+
+    function copyForFanpage() {
+        const box = document.getElementById('rich-input');
+        const text = extractFanpageText(box);
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        setStatus('✅ Đã copy cho Fanpage (giữ chữ in đậm Unicode, emoji màu, dòng đơn)! Nhấn Ctrl+V để dán.', false);
     }
 
     function clearAll() {
         document.getElementById('rich-input').innerHTML = '';
-        document.getElementById('btn-copy').style.display = 'none';
+        document.getElementById('btn-copy-word').style.display = 'none';
+        document.getElementById('btn-copy-fb').style.display = 'none';
         document.getElementById('status-bar').style.display = 'none';
     }
     </script>

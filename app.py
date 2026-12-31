@@ -843,10 +843,8 @@ with tab2:
     }
 
     function cleanWordHtml(html) {
-        let out = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)<!\[endif\]-->/gi, function(_, inner) {
-            const m = inner.match(/<m:oMathPara[\s\S]*?<\/m:oMathPara>|<m:oMath[\s\S]*?<\/m:oMath>/i);
-            return m ? ' ' + ommlToUnicode(m[0]) + ' ' : '';
-        });
+        // Bỏ khối XML ẩn của msEquation (tránh sinh ra chữ "∑ ()/()" trùng với hình công thức)
+        let out = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>[\s\S]*?<!\[endif\]-->/gi, '');
         out = out.replace(/<!--[\s\S]*?-->/g, '');
         return out;
     }

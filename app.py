@@ -750,41 +750,47 @@ with tab1:
 # -------------------- TAB 2 --------------------
 with tab2:
     one_step_html = """
-    <div style="border:1px solid #ccc; border-radius:6px; padding:10px; background:#ffffff; font-family:'Times New Roman', serif;">
+    <div style="border:1px solid #ccc; border-radius:6px; padding:12px; background:#ffffff; font-family:'Times New Roman', serif;">
         <div style="margin-bottom:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button onclick="formatOnly()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:7px 14px; border-radius:4px; font-size:13px; font-weight:bold;">
+            <button id="btn-format" onclick="formatNow()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">
                 ⚡ Chuẩn hóa
             </button>
-            <button onclick="copyBox()" style="cursor:pointer; background-color:#16A34A; color:white; border:none; padding:7px 14px; border-radius:4px; font-size:13px; font-weight:bold;">
+            <button id="btn-copy" onclick="copyBox()" style="display:none; cursor:pointer; background-color:#16A34A; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">
                 📋 Copy kết quả
             </button>
-            <button onclick="clearAll()" style="cursor:pointer; background-color:#6B7280; color:white; border:none; padding:7px 12px; border-radius:4px; font-size:13px;">
+            <button onclick="clearAll()" style="cursor:pointer; background-color:#6B7280; color:white; border:none; padding:8px 12px; border-radius:4px; font-size:13px;">
                 🗑️ Xóa
             </button>
-            <span id="msg" style="font-size:12px; color:#059669; font-weight:bold;"></span>
         </div>
+
+        <div id="status-bar" style="display:none; margin-bottom:8px; padding:8px 10px; border-radius:4px; background:#ECFDF5; border:1px solid #10B981; color:#065F46; font-family:sans-serif; font-size:13px; font-weight:bold;"></div>
 
         <div id="rich-input" contenteditable="true"
-             style="min-height:170px; max-height:240px; overflow-y:auto; outline:none; font-family:'Times New Roman', serif; font-size:13pt; line-height:1.15; color:#000; padding:8px; border:1px dashed #bbb; border-radius:4px;">
-        </div>
-
-        <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
-            <button onclick="downloadDoc('unicode')" style="flex:1; cursor:pointer; background-color:#F3F4F6; color:#111827; border:1px solid #D1D5DB; padding:7px 12px; border-radius:4px; font-size:13px; font-weight:bold;">
-                📥 Tải file Word (Unicode)
-            </button>
-            <button onclick="downloadDoc('equation')" style="flex:1; cursor:pointer; background-color:#F3F4F6; color:#111827; border:1px solid #D1D5DB; padding:7px 12px; border-radius:4px; font-size:13px; font-weight:bold;">
-                📥 Tải file Word (Equation)
-            </button>
+             style="min-height:175px; max-height:240px; overflow-y:auto; outline:none; font-family:'Times New Roman', serif; font-size:13pt; line-height:1.15; color:#000; padding:8px; border:1px dashed #bbb; border-radius:4px;">
         </div>
     </div>
 
     <script>
     const SUP_MAP = {'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','=':'⁼','(':'⁽',')':'⁾','n':'ⁿ','r':'ʳ'};
     const SUB_MAP = {'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉','+':'₊','-':'₋','=':'₌','(':'₍',')':'₎','i':'ᵢ','n':'ₙ','r':'ᵣ','x':'ₓ','a':'ₐ','e':'ₑ','o':'ₒ'};
-    let LAST_RAW_HTML = '';
 
     function toSup(s) { return [...s].map(c => SUP_MAP[c] || c).join(''); }
     function toSub(s) { return [...s].map(c => SUB_MAP[c] || c).join(''); }
+
+    function setStatus(text, isError=false) {
+        const bar = document.getElementById('status-bar');
+        bar.style.display = 'block';
+        bar.innerText = text;
+        if (isError) {
+            bar.style.background = '#FEF2F2';
+            bar.style.borderColor = '#EF4444';
+            bar.style.color = '#991B1B';
+        } else {
+            bar.style.background = '#ECFDF5';
+            bar.style.borderColor = '#10B981';
+            bar.style.color = '#065F46';
+        }
+    }
 
     function ommlToUnicode(xmlStr) {
         let s = xmlStr.replace(/<\/?(?!m:|w:)[a-zA-Z0-9]+[^>]*>/g, '');
@@ -793,8 +799,7 @@ with tab2:
         const doc = parser.parseFromString(`<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${s}</root>`, 'text/xml');
 
         function walk(node) {
-            if (!node) return '';
-            if (node.nodeType === 3) return '';
+            if (!node || node.nodeType === 3) return '';
             const tag = node.localName || '';
             if (tag === 't') return node.textContent || '';
             if (tag === 'r') return [...node.getElementsByTagName('*')].filter(el => el.localName === 't').map(el => el.textContent).join('');
@@ -802,18 +807,10 @@ with tab2:
                 return [...node.childNodes].map(walk).join('');
             }
             const findChild = (name) => [...node.childNodes].find(c => c.localName === name) || null;
-            if (tag === 'f') {
-                return `(${walk(findChild('num'))})/(${walk(findChild('den'))})`;
-            }
-            if (tag === 'sSup') {
-                return walk(findChild('e')) + toSup(walk(findChild('sup')));
-            }
-            if (tag === 'sSub') {
-                return walk(findChild('e')) + toSub(walk(findChild('sub')));
-            }
-            if (tag === 'sSubSup') {
-                return walk(findChild('e')) + toSub(walk(findChild('sub'))) + toSup(walk(findChild('sup')));
-            }
+            if (tag === 'f') return `(${walk(findChild('num'))})/(${walk(findChild('den'))})`;
+            if (tag === 'sSup') return walk(findChild('e')) + toSup(walk(findChild('sup')));
+            if (tag === 'sSub') return walk(findChild('e')) + toSub(walk(findChild('sub')));
+            if (tag === 'sSubSup') return walk(findChild('e')) + toSub(walk(findChild('sub'))) + toSup(walk(findChild('sup')));
             if (tag === 'nary') {
                 const pr = findChild('naryPr');
                 let sym = '∑';
@@ -823,30 +820,25 @@ with tab2:
                 }
                 return `${sym}${toSub(walk(findChild('sub')))}${toSup(walk(findChild('sup')))} ${walk(findChild('e'))}`.trim();
             }
-            if (tag === 'rad') {
-                return `√(${walk(findChild('e'))})`;
-            }
+            if (tag === 'rad') return `√(${walk(findChild('e'))})`;
             return [...node.childNodes].map(walk).join('');
         }
         return walk(doc.documentElement).replace(/\s+/g, ' ').trim();
     }
 
-    function cleanWordHtml(html, mode) {
-        if (mode === 'unicode') {
-            html = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)<!\[endif\]-->/gi, (_, inner) => {
-                const m = inner.match(/<m:oMathPara[\s\S]*?<\/m:oMathPara>|<m:oMath[\s\S]*?<\/m:oMath>/i);
-                return m ? ` ${ommlToUnicode(m[0])} ` : '';
-            });
-            html = html.replace(/<!--[\s\S]*?-->/g, '');
-        }
+    function cleanWordHtml(html) {
+        html = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)<!\[endif\]-->/gi, (_, inner) => {
+            const m = inner.match(/<m:oMathPara[\s\S]*?<\/m:oMathPara>|<m:oMath[\s\S]*?<\/m:oMath>/i);
+            return m ? ` ${ommlToUnicode(m[0])} ` : '';
+        });
+        html = html.replace(/<!--[\s\S]*?-->/g, '');
         return html;
     }
 
-    function normalizeHtml(rawHtml, mode) {
+    function normalizeHtml(rawHtml) {
         const tmp = document.createElement('div');
-        tmp.innerHTML = cleanWordHtml(rawHtml, mode);
+        tmp.innerHTML = cleanWordHtml(rawHtml);
 
-        // Chuyển <li> thành <p> có dấu "• " sát chữ
         tmp.querySelectorAll('li').forEach(li => {
             const p = document.createElement('p');
             const txt = li.innerHTML.replace(/^[\s\u00a0•·\-–*]+/, '').trim();
@@ -854,19 +846,16 @@ with tab2:
             li.parentNode.replaceChild(p, li);
         });
 
-        // Gỡ class MsoNormal / MsoListParagraph & ép sát dòng đơn, không thụt lề
         const pStyle = "font-family:'Times New Roman', serif; font-size:13pt; line-height:100%; mso-line-height-rule:exactly; text-align:justify; margin:0pt; margin-top:0pt; margin-bottom:0pt; margin-left:0pt; margin-right:0pt; mso-para-margin:0pt; mso-para-margin-top:0pt; mso-para-margin-bottom:0pt; text-indent:0pt; padding:0pt;";
         const blocks = tmp.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6');
         blocks.forEach(b => {
             b.removeAttribute('class');
             b.setAttribute('style', pStyle);
-            // Xóa khoảng trắng / tab dài ngay sau dấu bullet của Word
             b.innerHTML = b.innerHTML
                 .replace(/<span[^>]*mso-list:Ignore[^>]*>[\s\S]*?<\/span>/gi, '• ')
                 .replace(/^(\s|&nbsp;|&#160;)*([•·▪\-–])(\s|&nbsp;|&#160;|\t|&emsp;|&ensp;)+/gi, '• ');
         });
 
-        // Gộp toàn bộ khoảng trắng thừa ở các text node
         const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT, null, false);
         let tNode;
         while (tNode = walker.nextNode()) {
@@ -875,26 +864,20 @@ with tab2:
         return tmp.innerHTML;
     }
 
-    function formatOnly() {
+    function formatNow() {
         const box = document.getElementById('rich-input');
-        const msg = document.getElementById('msg');
         if (!box.innerText.trim() && !box.innerHTML.trim()) {
-            msg.innerText = "⚠️ Chưa có nội dung!";
+            setStatus('⚠️ Vui lòng dán nội dung vào khung trước khi bấm Chuẩn hóa.', true);
+            document.getElementById('btn-copy').style.display = 'none';
             return;
         }
-        LAST_RAW_HTML = box.innerHTML;
-        box.innerHTML = normalizeHtml(LAST_RAW_HTML, 'unicode');
-        msg.innerText = "✅ Đã chuẩn hóa! Bấm Copy hoặc Tải file.";
-        setTimeout(() => { msg.innerText = ""; }, 3000);
+        box.innerHTML = normalizeHtml(box.innerHTML);
+        document.getElementById('btn-copy').style.display = 'inline-block';
+        setStatus('✅ Đã chuẩn hóa xong! Bấm "Copy kết quả" để dán vào Word/Zalo/Facebook.');
     }
 
     function copyBox() {
         const box = document.getElementById('rich-input');
-        const msg = document.getElementById('msg');
-        if (!box.innerText.trim() && !box.innerHTML.trim()) {
-            msg.innerText = "⚠️ Chưa có nội dung!";
-            return;
-        }
         const range = document.createRange();
         range.selectNodeContents(box);
         const sel = window.getSelection();
@@ -902,77 +885,45 @@ with tab2:
         sel.addRange(range);
         document.execCommand('copy');
         sel.removeAllRanges();
-        msg.innerText = "✅ Đã Copy! Dán (Ctrl+V) ngay.";
-        setTimeout(() => { msg.innerText = ""; }, 3000);
-    }
-
-    function downloadDoc(mode) {
-        const box = document.getElementById('rich-input');
-        const msg = document.getElementById('msg');
-        const source = LAST_RAW_HTML || box.innerHTML;
-        if (!source.trim()) {
-            msg.innerText = "⚠️ Chưa có nội dung!";
-            return;
-        }
-        const bodyHtml = normalizeHtml(source, mode);
-        const docContent = `
-            <html xmlns:o="urn:schemas-microsoft-com:office:office"
-                  xmlns:w="urn:schemas-microsoft-com:office:word"
-                  xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
-                  xmlns="http://www.w3.org/TR/REC-html40">
-            <head><meta charset="utf-8"><style>
-                body, p, div { font-family:'Times New Roman', serif; font-size:13pt; line-height:100%; text-align:justify; margin:0pt; text-indent:0pt; }
-            </style></head>
-            <body>${bodyHtml}</body></html>`;
-
-        const dataUri = 'data:application/msword;charset=utf-8,' + encodeURIComponent('\ufeff' + docContent);
-        const a = document.createElement('a');
-        a.href = dataUri;
-        a.download = mode === 'equation' ? 'van_ban_Equation.doc' : 'van_ban_Unicode.doc';
-        a.target = '_blank';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-
-        msg.innerText = "✅ Đang tải file...";
-        setTimeout(() => { msg.innerText = ""; }, 2500);
+        setStatus('✅ Đã copy vào bộ nhớ tạm! Nhấn Ctrl+V để dán.');
     }
 
     function clearAll() {
         document.getElementById('rich-input').innerHTML = '';
-        document.getElementById('msg').innerText = '';
-        LAST_RAW_HTML = '';
+        document.getElementById('btn-copy').style.display = 'none';
+        document.getElementById('status-bar').style.display = 'none';
     }
     </script>
     """
-    components.html(one_step_html, height=385)
+    components.html(one_step_html, height=345)
 
     uploaded_file = st.file_uploader(
-        "📤 Tải file Word (.docx) hoặc PDF (.pdf)",
+        "📤 Tải file Word (.docx) hoặc PDF (.pdf) để xuất 2 file Word tải về",
         type=["docx", "pdf"],
         key="fmt_upload"
     )
 
     if st.button("⚙️ Chuẩn hóa & Tạo file Word", type="primary", key="fmt_run"):
         if uploaded_file is not None:
-            file_bytes = uploaded_file.read()
-            base_name = uploaded_file.name.rsplit(".", 1)[0]
-            if uploaded_file.name.lower().endswith(".docx"):
-                st.session_state["fmt_docx_unicode"] = format_docx_preserve_styles(file_bytes, mode="unicode")
-                st.session_state["fmt_docx_equation"] = format_docx_preserve_styles(file_bytes, mode="equation")
-                st.session_state["fmt_base_name"] = base_name
-                st.session_state["fmt_html"] = build_html_from_docx_bytes(st.session_state["fmt_docx_unicode"])
-                st.success("Đã chuẩn hóa file Word (Unicode & Equation).")
-            elif uploaded_file.name.lower().endswith(".pdf"):
-                extracted = extract_text_from_pdf(file_bytes)
-                if not extracted.strip():
-                    st.warning("Không trích xuất được văn bản từ file PDF.")
-                else:
-                    st.session_state["fmt_docx_unicode"] = create_formatted_docx_from_text(extracted, mode="unicode")
-                    st.session_state["fmt_docx_equation"] = create_formatted_docx_from_text(extracted, mode="equation")
+            with st.spinner("Đang chuẩn hóa file..."):
+                file_bytes = uploaded_file.read()
+                base_name = uploaded_file.name.rsplit(".", 1)[0]
+                if uploaded_file.name.lower().endswith(".docx"):
+                    st.session_state["fmt_docx_unicode"] = format_docx_preserve_styles(file_bytes, mode="unicode")
+                    st.session_state["fmt_docx_equation"] = format_docx_preserve_styles(file_bytes, mode="equation")
                     st.session_state["fmt_base_name"] = base_name
                     st.session_state["fmt_html"] = build_html_from_docx_bytes(st.session_state["fmt_docx_unicode"])
-                    st.success("Đã trích xuất PDF (Unicode & Equation).")
+                    st.success("✅ Đã chuẩn hóa xong! Bạn có thể Copy hoặc tải 2 file Word bên dưới.")
+                elif uploaded_file.name.lower().endswith(".pdf"):
+                    extracted = extract_text_from_pdf(file_bytes)
+                    if not extracted.strip():
+                        st.warning("Không trích xuất được văn bản từ file PDF.")
+                    else:
+                        st.session_state["fmt_docx_unicode"] = create_formatted_docx_from_text(extracted, mode="unicode")
+                        st.session_state["fmt_docx_equation"] = create_formatted_docx_from_text(extracted, mode="equation")
+                        st.session_state["fmt_base_name"] = base_name
+                        st.session_state["fmt_html"] = build_html_from_docx_bytes(st.session_state["fmt_docx_unicode"])
+                        st.success("✅ Đã trích xuất & chuẩn hóa PDF! Bạn có thể Copy hoặc tải 2 file Word bên dưới.")
         else:
             st.warning("Vui lòng chọn file Word (.docx) hoặc PDF (.pdf) trước.")
 
@@ -982,7 +933,7 @@ with tab2:
             <div id="fmt-content" style="max-height: 260px; overflow-y: auto; margin-bottom: 10px; color: #000;">
                 {st.session_state["fmt_html"]}
             </div>
-            <button id="btn-copy-fmt" onclick="copyFormatted()" style="cursor:pointer; background-color:#4CAF50; color:white; border:none; padding:6px 14px; border-radius:4px; font-size: 14px;">
+            <button id="btn-copy-fmt" onclick="copyFormatted()" style="cursor:pointer; background-color:#16A34A; color:white; border:none; padding:7px 14px; border-radius:4px; font-size: 14px; font-weight:bold;">
                 📋 Copy (Unicode)
             </button>
         </div>

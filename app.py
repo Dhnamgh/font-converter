@@ -1011,7 +1011,20 @@ with tab2:
                         st.success("✅ Đã trích xuất & chuẩn hóa PDF! Bạn có thể Copy hoặc tải 2 file Word bên dưới.")
         else:
             st.warning("Vui lòng chọn file Word (.docx) hoặc PDF (.pdf) trước.")
-
+    pasted_text = st.text_area(
+        "📝 Hoặc dán nội dung vào đây để tạo 2 file Word tải về (.docx):",
+        height=120,
+        key="fmt_paste_to_docx"
+    )
+    if st.button("📥 Tạo 2 file Word từ nội dung đã dán", key="fmt_paste_btn"):
+        if pasted_text.strip():
+            st.session_state["fmt_docx_unicode"] = create_formatted_docx_from_text(pasted_text, mode="unicode")
+            st.session_state["fmt_docx_equation"] = create_formatted_docx_from_text(pasted_text, mode="equation")
+            st.session_state["fmt_base_name"] = "van_ban_chuan_hoa"
+            st.session_state["fmt_html"] = build_html_from_docx_bytes(st.session_state["fmt_docx_unicode"])
+            st.success("✅ Đã tạo xong 2 file Word! Bấm tải về ở ngay bên dưới.")
+        else:
+            st.warning("Vui lòng dán nội dung vào ô trên trước.")
     if "fmt_docx_unicode" in st.session_state:
         preview_html = f"""
         <div style="border: 1px solid #ddd; border-radius: 5px; padding: 12px; background-color: #ffffff;">

@@ -874,8 +874,11 @@ with tab2:
 
         tmp.querySelectorAll('li').forEach(li => {
             const p = document.createElement('p');
-            const txt = li.innerHTML.replace(/^[\s\u00a0•·\-–*]+/, '').trim();
-            p.innerHTML = '• ' + txt;
+            const inner = li.innerHTML
+                .replace(/<\/?(p|div)[^>]*>/gi, '')
+                .replace(/^[\s\u00a0•·\-–*]+/, '')
+                .trim();
+            p.innerHTML = '• ' + inner;
             li.parentNode.replaceChild(p, li);
         });
 

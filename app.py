@@ -7,7 +7,7 @@ import streamlit.components.v1 as components
 from docx import Document
 from docx.shared import Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
+from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import qn
 from pypdf import PdfReader
 from bs4 import BeautifulSoup, NavigableString, Comment
@@ -19,7 +19,122 @@ try:
     HAS_OMML = True
 except ImportError:
     HAS_OMML = False
+UNICODE_TO_OMML_SUP = {'⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9','⁺':'+','⁻':'-','⁼':'=','⁽':'(','⁾':')','ⁿ':'n','ʳ':'r'}
+UNICODE_TO_OMML_SUB = {'₀':'0','₁':'1','₂':'2','₃':'3','₄':'4','₅':'5','₆':'6','₇':'7','₈':'8','₉':'9','₊':'+','₋':'-','₌':'=','₍':'(','₎':')','ᵢ':'i','ₙ':'n','ᵣ':'r','ₓ':'x','ₐ':'a','ₑ':'e','ₒ':'o'}
 
+def _omml_run(text: str) -> str:
+    safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return f'<m:r><m:t xml:space="preserve">{safe}</m:t></m:r>'
+
+def _unicode_expr_to_omml(expr: str) -> str:
+    def _frac_repl(m):
+        num = _unicode_expr_to_omml(m.group(1))
+        den = _unicode_expr_to_omml(m.group(2))
+        return f'<m:f><m:num>{num}</m:num><m:den>{den}</m:den></m:f>'
+
+    expr = re.sub(r'\(([^()]+)\)\s*/\s*\(([^()]+)\)', _frac_repl, expr)
+    expr = re.sub(
+        r'√\(([^()]+)\)',
+        lambda m: f'<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>{_omml_run(m.group(1))}</m:e></m:rad>',
+        expr
+    )
+
+    out = []
+    i = 0
+    while i < len(expr):
+        if expr[i] == '<':
+            end = expr.find('>', i)
+            if end != -1:
+                out.append(expr[i:end+1])
+                i = end + 1
+                continue
+        ch = expr[i]
+        if i + 1 < len(expr) and expr[i+1] in UNICODE_TO_OMML_SUB:
+            j = i + 1
+            sub_chars = []
+            while j < len(expr) and expr[j] in UNICODE_TO_OMML_SUB:
+                sub_chars.append(UNICODE_TO_OMML_SUB[expr[j]])
+                j += 1
+            if j < len(expr) and expr[j] in UNICODE_TO_OMML_SUP:
+                k = j
+                sup_chars = []
+                while k < len(expr) and expr[k] in UNICODE_TO_OMML_SUP:
+                    sup_chars.append(UNICODE_TO_OMML_SUP[expr[k]])
+                    k += 1
+                out.append(
+                    f'<m:sSubSup><m:e>{_omml_run(ch)}</m:e>'
+                    f'<m:sub>{_omml_run("".join(sub_chars))}</m:sub>'
+                    f'<m:sup>{_omml_run("".join(sup_chars))}</m:sup></m:sSubSup>'
+                )
+                i = k
+                continue
+            out.append(f'<m:sSub><m:e>{_omml_run(ch)}</m:e><m:sub>{_omml_run("".join(sub_chars))}</m:sub></m:sSub>')
+            i = j
+            continue
+        if i + 1 < len(expr) and expr[i+1] in UNICODE_TO_OMML_SUP:
+            j = i + 1
+            sup_chars = []
+            while j < len(expr) and expr[j] in UNICODE_TO_OMML_SUP:
+                sup_chars.append(UNICODE_TO_OMML_SUP[expr[j]])
+                j += 1
+            out.append(f'<m:sSup><m:e>{_omml_run(ch)}</m:e><m:sup>{_omml_run("".join(sup_chars))}</m:sup></m:sSup>')
+            i = j
+            continue
+        out.append(_omml_run(ch))
+        i += 1
+    return "".join(out)
+
+def _append_omml_equation(paragraph, expr: str):
+    inner = _unicode_expr_to_omml(expr.strip())
+    omml_xml = (
+        '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+        f'{inner}'
+        '</m:oMath>'
+    )
+    paragraph._p.append(parse_xml(omml_xml))
+
+def create_equation_docx_from_unicode_text(text: str) -> bytes:
+    doc = Document()
+    style = doc.styles["Normal"]
+    style.font.name = "Times New Roman"
+    style.font.size = Pt(13)
+
+    math_pattern = re.compile(
+        r'([A-Za-zχμσ∑√αβρλΔ±×÷≤≥≠≈]+(?:[₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ᵢₙᵣₓₐₑₒ⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿʳ\'\-]+)?'
+        r'(?:\s*[=<>≤≥≠≈+\-*/]\s*(?:\([^()]+\)|[A-Za-z0-9χμσ∑√αβρλΔ₀₁₂₃₄₅₆₇₈₉⁰¹²³⁴⁵⁶⁷⁸⁹\'\.\,]+))+)'
+        r'|([A-Za-zχμσ][₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ᵢₙᵣₓₐₑₒ⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿʳ]+)'
+        r'|(\([^()]+\)\s*/\s*\([^()]+\))'
+        r'|(√\([^()]+\))'
+    )
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        p = doc.add_paragraph()
+        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        pf = p.paragraph_format
+        pf.space_before = Pt(0)
+        pf.space_after = Pt(0)
+        pf.line_spacing = 1.0
+
+        pos = 0
+        for m in math_pattern.finditer(line):
+            if m.start() > pos:
+                r = p.add_run(line[pos:m.start()])
+                r.font.name = "Times New Roman"
+                r.font.size = Pt(13)
+            _append_omml_equation(p, m.group(0))
+            pos = m.end()
+        if pos < len(line):
+            r = p.add_run(line[pos:])
+            r.font.name = "Times New Roman"
+            r.font.size = Pt(13)
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    buf.seek(0)
+    return buf.getvalue()
 st.set_page_config(page_title="Trình Đổi Font Tiếng Việt", layout="centered")
 
 st.markdown(
@@ -1019,7 +1134,7 @@ with tab2:
     if st.button("📥 Tạo 2 file Word từ nội dung đã dán", key="fmt_paste_btn"):
         if pasted_text.strip():
             st.session_state["fmt_docx_unicode"] = create_formatted_docx_from_text(pasted_text, mode="unicode")
-            st.session_state["fmt_docx_equation"] = create_formatted_docx_from_text(pasted_text, mode="equation")
+            st.session_state["fmt_docx_equation"] = create_equation_docx_from_unicode_text(pasted_text)
             st.session_state["fmt_base_name"] = "van_ban_chuan_hoa"
             st.session_state["fmt_html"] = build_html_from_docx_bytes(st.session_state["fmt_docx_unicode"])
             st.success("✅ Đã tạo xong 2 file Word! Bấm tải về ở ngay bên dưới.")

@@ -115,6 +115,8 @@ def create_equation_docx_from_unicode_text(text: str) -> bytes:
         line = raw_line.strip()
         if not line:
             continue
+        # Ép sau dấu bullet chỉ còn đúng 1 khoảng trắng thường (bỏ tab \t, \u00a0 và dấu cách thừa)
+        line = re.sub(r'^([•·▪\-–*])[\s\t\u00a0]+', r'• ', line)
         p = doc.add_paragraph()
         p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         pf = p.paragraph_format

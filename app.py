@@ -867,7 +867,15 @@ with tab2:
             for (const ch of val) {
                 if (ch.codePointAt(0) > 0x2600) {
                     const sp = document.createElement('span');
-                    sp.setAttribute('style', "font-family:'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif; color:initial;");
+                    sp.setAttribute(
+                        'style',
+                        "font-family:'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif;" +
+                        "mso-ascii-font-family:'Segoe UI Emoji';" +
+                        "mso-hansi-font-family:'Segoe UI Emoji';" +
+                        "mso-fareast-font-family:'Segoe UI Emoji';" +
+                        "mso-bidi-font-family:'Segoe UI Emoji';" +
+                        "font-weight:normal; font-style:normal; color:initial;"
+                    );
                     sp.textContent = ch;
                     frag.appendChild(sp);
                 } else {

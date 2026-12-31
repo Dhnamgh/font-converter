@@ -783,9 +783,16 @@ with tab2:
     const BOLD_MAP = {};
     for (let i = 0; i < BOLD_LATIN.length; i++) BOLD_MAP[BOLD_LATIN[i]] = BOLD_MATH[i];
 
+    const SUP_MAP = {'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','=':'⁼','(':'⁽',')':'⁾','n':'ⁿ','r':'ʳ'};
+    const SUB_MAP = {'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉','+':'₊','-':'₋','=':'₌','(':'₍',')':'₎','i':'ᵢ','n':'ₙ','r':'ᵣ','x':'ₓ','a':'ₐ','e':'ₑ','o':'ₒ'};
+
+    let LAST_RAW_HTML = '';
+
     function toUnicodeBold(text) {
         return Array.from(text).map(c => BOLD_MAP[c] || c).join('');
     }
+    function toSup(s) { return Array.from(s || '').map(c => SUP_MAP[c] || c).join(''); }
+    function toSub(s) { return Array.from(s || '').map(c => SUB_MAP[c] || c).join(''); }
 
     function setStatus(text, isError) {
         const bar = document.getElementById('status-bar');
@@ -796,15 +803,82 @@ with tab2:
         bar.style.color = isError ? '#991B1B' : '#065F46';
     }
 
-    function cleanWordHtml(html) {
-        let out = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>[\s\S]*?<!\[endif\]-->/gi, '');
+    function ommlToUnicode(xmlStr) {
+        try {
+            let s = xmlStr.replace(/<\/?(?!m:|w:)[a-zA-Z0-9]+[^>]*>/g, '');
+            s = s.replace(/\s+xmlns(?::[a-zA-Z0-9]+)?="[^"]*"/g, '');
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(
+                '<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + s + '</root>',
+                'text/xml'
+            );
+
+            function findDeep(node, name) {
+                const all = node.getElementsByTagName('*');
+                for (let i = 0; i < all.length; i++) {
+                    if (all[i].localName === name) return all[i];
+                }
+                return null;
+            }
+
+            function walk(node) {
+                if (!node || node.nodeType === 3) return '';
+                const tag = node.localName || '';
+                if (tag === 't') return node.textContent || '';
+                if (tag === 'r') {
+                    return Array.from(node.getElementsByTagName('*'))
+                        .filter(el => el.localName === 't')
+                        .map(el => el.textContent)
+                        .join('');
+                }
+                if (['root','oMathPara','oMath','e','mrow','num','den','sub','sup'].includes(tag)) {
+                    return Array.from(node.childNodes).map(walk).join('');
+                }
+                if (tag === 'f') {
+                    return '(' + walk(findDeep(node, 'num')) + ')/(' + walk(findDeep(node, 'den')) + ')';
+                }
+                if (tag === 'sSup') {
+                    return walk(findDeep(node, 'e')) + toSup(walk(findDeep(node, 'sup')));
+                }
+                if (tag === 'sSub') {
+                    return walk(findDeep(node, 'e')) + toSub(walk(findDeep(node, 'sub')));
+                }
+                if (tag === 'sSubSup') {
+                    return walk(findDeep(node, 'e')) + toSub(walk(findDeep(node, 'sub'))) + toSup(walk(findDeep(node, 'sup')));
+                }
+                if (tag === 'nary') {
+                    const pr = findDeep(node, 'naryPr');
+                    let sym = '∑';
+                    if (pr) {
+                        const ch = findDeep(pr, 'chr');
+                        if (ch) sym = ch.getAttribute('m:val') || sym;
+                    }
+                    return (sym + toSub(walk(findDeep(node, 'sub'))) + toSup(walk(findDeep(node, 'sup'))) + ' ' + walk(findDeep(node, 'e'))).trim();
+                }
+                if (tag === 'rad') {
+                    return '√(' + walk(findDeep(node, 'e')) + ')';
+                }
+                return Array.from(node.childNodes).map(walk).join('');
+            }
+            return walk(doc.documentElement).replace(/\s+/g, ' ').trim();
+        } catch (err) {
+            return '';
+        }
+    }
+
+    function cleanWordHtml(html, keepFormulaAsUnicode) {
+        let out = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)<!\[endif\]-->/gi, function(_, inner) {
+            if (!keepFormulaAsUnicode) return '';
+            const m = inner.match(/<m:oMathPara[\s\S]*?<\/m:oMathPara>|<m:oMath[\s\S]*?<\/m:oMath>/i);
+            return m ? ' ' + ommlToUnicode(m[0]) + ' ' : '';
+        });
         out = out.replace(/<!--[\s\S]*?-->/g, '');
         return out;
     }
 
-    function normalizeHtml(rawHtml) {
+    function normalizeHtml(rawHtml, keepFormulaAsUnicode) {
         const tmp = document.createElement('div');
-        tmp.innerHTML = cleanWordHtml(rawHtml);
+        tmp.innerHTML = cleanWordHtml(rawHtml, keepFormulaAsUnicode);
 
         tmp.querySelectorAll('li').forEach(li => {
             const p = document.createElement('p');
@@ -860,7 +934,8 @@ with tab2:
             setStatus('⚠️ Vui lòng dán nội dung vào khung trước khi bấm Chuẩn hóa.', true);
             return;
         }
-        box.innerHTML = normalizeHtml(box.innerHTML);
+        LAST_RAW_HTML = box.innerHTML;
+        box.innerHTML = normalizeHtml(LAST_RAW_HTML, false);
         document.getElementById('btn-copy-word').style.display = 'inline-block';
         document.getElementById('btn-copy-fb').style.display = 'inline-block';
         setStatus('✅ Đã chuẩn hóa xong! Chọn "Copy cho Word" hoặc "Copy cho Fanpage".', false);
@@ -879,15 +954,16 @@ with tab2:
     }
 
     function copyForFanpage() {
-        const box = document.getElementById('rich-input');
-        const text = extractFanpageText(box);
+        const tmp = document.createElement('div');
+        tmp.innerHTML = normalizeHtml(LAST_RAW_HTML || document.getElementById('rich-input').innerHTML, true);
+        const text = extractFanpageText(tmp);
         const ta = document.createElement('textarea');
         ta.value = text;
         document.body.appendChild(ta);
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
-        setStatus('✅ Đã copy cho Fanpage (giữ chữ in đậm Unicode, emoji màu, dòng đơn)! Nhấn Ctrl+V để dán.', false);
+        setStatus('✅ Đã copy cho Fanpage (in đậm Unicode, emoji màu, công thức Unicode, dòng đơn)! Nhấn Ctrl+V để dán.', false);
     }
 
     function clearAll() {
@@ -895,6 +971,7 @@ with tab2:
         document.getElementById('btn-copy-word').style.display = 'none';
         document.getElementById('btn-copy-fb').style.display = 'none';
         document.getElementById('status-bar').style.display = 'none';
+        LAST_RAW_HTML = '';
     }
     </script>
     """

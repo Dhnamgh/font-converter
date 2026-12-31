@@ -753,7 +753,7 @@ with tab1:
 
 # -------------------- TAB 2 --------------------
 with tab2:
-    one_step_html = """
+    one_step_html = r"""
     <div style="border:1px solid #ccc; border-radius:6px; padding:12px; background:#ffffff; font-family:'Times New Roman', serif;">
         <div style="margin-bottom:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
             <button id="btn-format" type="button" onclick="formatNow()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">

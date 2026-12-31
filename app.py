@@ -22,8 +22,10 @@ except ImportError:
 
 st.set_page_config(page_title="Trình Đổi Font Tiếng Việt", layout="centered")
 
-st.markdown("## 🔤 Trình Đổi Font & Định Dạng Văn Bản")
-
+st.markdown(
+    '<div style="font-size:16px; font-weight:700; margin-bottom:10px;">🔤 Trình Đổi Font &amp; Định Dạng Văn Bản</div>',
+    unsafe_allow_html=True,
+)
 # ==========================================================
 # HÀM HỖ TRỢ CHO TAB 1 (GIỮ NGUYÊN)
 # ==========================================================
@@ -204,7 +206,9 @@ def _wrap_emoji_color_html(text):
             out.append(
                 f'<span style="font-family:{EMOJI_FONT_CSS};'
                 f'mso-ascii-font-family:\'Segoe UI Emoji\';'
-                f'mso-hansi-font-family:\'Segoe UI Emoji\';">{ch}</span>'
+                f'mso-hansi-font-family:\'Segoe UI Emoji\';'
+                f'mso-fareast-font-family:\'Segoe UI Emoji\';'
+                f'color:initial;">{ch}</span>'
             )
         else:
             out.append(html.escape(ch))
@@ -752,13 +756,13 @@ with tab2:
     one_step_html = """
     <div style="border:1px solid #ccc; border-radius:6px; padding:12px; background:#ffffff; font-family:'Times New Roman', serif;">
         <div style="margin-bottom:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <button id="btn-format" onclick="formatNow()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">
+            <button id="btn-format" type="button" onclick="formatNow()" style="cursor:pointer; background-color:#2563EB; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">
                 ⚡ Chuẩn hóa
             </button>
-            <button id="btn-copy" onclick="copyBox()" style="display:none; cursor:pointer; background-color:#16A34A; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">
+            <button id="btn-copy" type="button" onclick="copyBox()" style="display:none; cursor:pointer; background-color:#16A34A; color:white; border:none; padding:8px 16px; border-radius:4px; font-size:13px; font-weight:bold;">
                 📋 Copy kết quả
             </button>
-            <button onclick="clearAll()" style="cursor:pointer; background-color:#6B7280; color:white; border:none; padding:8px 12px; border-radius:4px; font-size:13px;">
+            <button type="button" onclick="clearAll()" style="cursor:pointer; background-color:#6B7280; color:white; border:none; padding:8px 12px; border-radius:4px; font-size:13px;">
                 🗑️ Xóa
             </button>
         </div>
@@ -774,13 +778,13 @@ with tab2:
     const SUP_MAP = {'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','=':'⁼','(':'⁽',')':'⁾','n':'ⁿ','r':'ʳ'};
     const SUB_MAP = {'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉','+':'₊','-':'₋','=':'₌','(':'₍',')':'₎','i':'ᵢ','n':'ₙ','r':'ᵣ','x':'ₓ','a':'ₐ','e':'ₑ','o':'ₒ'};
 
-    function toSup(s) { return [...s].map(c => SUP_MAP[c] || c).join(''); }
-    function toSub(s) { return [...s].map(c => SUB_MAP[c] || c).join(''); }
+    function toSup(s) { return Array.from(s || '').map(c => SUP_MAP[c] || c).join(''); }
+    function toSub(s) { return Array.from(s || '').map(c => SUB_MAP[c] || c).join(''); }
 
-    function setStatus(text, isError=false) {
+    function setStatus(text, isError) {
         const bar = document.getElementById('status-bar');
         bar.style.display = 'block';
-        bar.innerText = text;
+        bar.textContent = text;
         if (isError) {
             bar.style.background = '#FEF2F2';
             bar.style.borderColor = '#EF4444';
@@ -793,46 +797,87 @@ with tab2:
     }
 
     function ommlToUnicode(xmlStr) {
-        let s = xmlStr.replace(/<\/?(?!m:|w:)[a-zA-Z0-9]+[^>]*>/g, '');
-        s = s.replace(/\s+xmlns(?::[a-zA-Z0-9]+)?="[^"]*"/g, '');
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(`<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${s}</root>`, 'text/xml');
+        try {
+            let s = xmlStr.replace(/<\/?(?!m:|w:)[a-zA-Z0-9]+[^>]*>/g, '');
+            s = s.replace(/\s+xmlns(?::[a-zA-Z0-9]+)?="[^"]*"/g, '');
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(
+                '<root xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + s + '</root>',
+                'text/xml'
+            );
 
-        function walk(node) {
-            if (!node || node.nodeType === 3) return '';
-            const tag = node.localName || '';
-            if (tag === 't') return node.textContent || '';
-            if (tag === 'r') return [...node.getElementsByTagName('*')].filter(el => el.localName === 't').map(el => el.textContent).join('');
-            if (['root','oMathPara','oMath','e','mrow','num','den','sub','sup'].includes(tag)) {
-                return [...node.childNodes].map(walk).join('');
-            }
-            const findChild = (name) => [...node.childNodes].find(c => c.localName === name) || null;
-            if (tag === 'f') return `(${walk(findChild('num'))})/(${walk(findChild('den'))})`;
-            if (tag === 'sSup') return walk(findChild('e')) + toSup(walk(findChild('sup')));
-            if (tag === 'sSub') return walk(findChild('e')) + toSub(walk(findChild('sub')));
-            if (tag === 'sSubSup') return walk(findChild('e')) + toSub(walk(findChild('sub'))) + toSup(walk(findChild('sup')));
-            if (tag === 'nary') {
-                const pr = findChild('naryPr');
-                let sym = '∑';
-                if (pr) {
-                    const ch = [...pr.childNodes].find(c => c.localName === 'chr');
-                    if (ch) sym = ch.getAttribute('m:val') || sym;
+            function walk(node) {
+                if (!node || node.nodeType === 3) return '';
+                const tag = node.localName || '';
+                if (tag === 't') return node.textContent || '';
+                if (tag === 'r') {
+                    return Array.from(node.getElementsByTagName('*'))
+                        .filter(el => el.localName === 't')
+                        .map(el => el.textContent)
+                        .join('');
                 }
-                return `${sym}${toSub(walk(findChild('sub')))}${toSup(walk(findChild('sup')))} ${walk(findChild('e'))}`.trim();
+                if (['root','oMathPara','oMath','e','mrow','num','den','sub','sup'].includes(tag)) {
+                    return Array.from(node.childNodes).map(walk).join('');
+                }
+                const findChild = (name) => Array.from(node.childNodes).find(c => c.localName === name) || null;
+                if (tag === 'f') return '(' + walk(findChild('num')) + ')/(' + walk(findChild('den')) + ')';
+                if (tag === 'sSup') return walk(findChild('e')) + toSup(walk(findChild('sup')));
+                if (tag === 'sSub') return walk(findChild('e')) + toSub(walk(findChild('sub')));
+                if (tag === 'sSubSup') return walk(findChild('e')) + toSub(walk(findChild('sub'))) + toSup(walk(findChild('sup')));
+                if (tag === 'nary') {
+                    const pr = findChild('naryPr');
+                    let sym = '∑';
+                    if (pr) {
+                        const ch = Array.from(pr.childNodes).find(c => c.localName === 'chr');
+                        if (ch) sym = ch.getAttribute('m:val') || sym;
+                    }
+                    return (sym + toSub(walk(findChild('sub'))) + toSup(walk(findChild('sup'))) + ' ' + walk(findChild('e'))).trim();
+                }
+                if (tag === 'rad') return '√(' + walk(findChild('e')) + ')';
+                return Array.from(node.childNodes).map(walk).join('');
             }
-            if (tag === 'rad') return `√(${walk(findChild('e'))})`;
-            return [...node.childNodes].map(walk).join('');
+            return walk(doc.documentElement).replace(/\s+/g, ' ').trim();
+        } catch (err) {
+            return '';
         }
-        return walk(doc.documentElement).replace(/\s+/g, ' ').trim();
     }
 
     function cleanWordHtml(html) {
-        html = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)<!\[endif\]-->/gi, (_, inner) => {
+        let out = html.replace(/<!--\[if\s+gte\s+msEquation[^\]]*\]>([\s\S]*?)<!\[endif\]-->/gi, function(_, inner) {
             const m = inner.match(/<m:oMathPara[\s\S]*?<\/m:oMathPara>|<m:oMath[\s\S]*?<\/m:oMath>/i);
-            return m ? ` ${ommlToUnicode(m[0])} ` : '';
+            return m ? ' ' + ommlToUnicode(m[0]) + ' ' : '';
         });
-        html = html.replace(/<!--[\s\S]*?-->/g, '');
-        return html;
+        out = out.replace(/<!--[\s\S]*?-->/g, '');
+        return out;
+    }
+
+    function wrapEmojiColor(root) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+        const nodes = [];
+        let n;
+        while ((n = walker.nextNode())) {
+            nodes.push(n);
+        }
+        nodes.forEach(tNode => {
+            const val = tNode.nodeValue || '';
+            let hasEmoji = false;
+            for (const ch of val) {
+                if (ch.codePointAt(0) > 0x2600) { hasEmoji = true; break; }
+            }
+            if (!hasEmoji) return;
+            const frag = document.createDocumentFragment();
+            for (const ch of val) {
+                if (ch.codePointAt(0) > 0x2600) {
+                    const sp = document.createElement('span');
+                    sp.setAttribute('style', "font-family:'Segoe UI Emoji', 'Apple Color Emoji', 'Noto Color Emoji', sans-serif; color:initial;");
+                    sp.textContent = ch;
+                    frag.appendChild(sp);
+                } else {
+                    frag.appendChild(document.createTextNode(ch));
+                }
+            }
+            tNode.parentNode.replaceChild(frag, tNode);
+        });
     }
 
     function normalizeHtml(rawHtml) {
@@ -858,34 +903,43 @@ with tab2:
 
         const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT, null, false);
         let tNode;
-        while (tNode = walker.nextNode()) {
+        while ((tNode = walker.nextNode())) {
             tNode.nodeValue = tNode.nodeValue.replace(/[\r\n\t\xa0]+/g, ' ').replace(/ {2,}/g, ' ');
         }
+        wrapEmojiColor(tmp);
         return tmp.innerHTML;
     }
 
     function formatNow() {
-        const box = document.getElementById('rich-input');
-        if (!box.innerText.trim() && !box.innerHTML.trim()) {
-            setStatus('⚠️ Vui lòng dán nội dung vào khung trước khi bấm Chuẩn hóa.', true);
-            document.getElementById('btn-copy').style.display = 'none';
-            return;
+        try {
+            const box = document.getElementById('rich-input');
+            if (!box.innerText.trim() && !box.innerHTML.trim()) {
+                setStatus('⚠️ Vui lòng dán nội dung vào khung trước khi bấm Chuẩn hóa.', true);
+                document.getElementById('btn-copy').style.display = 'none';
+                return;
+            }
+            box.innerHTML = normalizeHtml(box.innerHTML);
+            document.getElementById('btn-copy').style.display = 'inline-block';
+            setStatus('✅ Đã chuẩn hóa xong! Bấm "Copy kết quả" để dán vào Word/Zalo/Facebook.', false);
+        } catch (err) {
+            setStatus('❌ Có lỗi khi chuẩn hóa: ' + err.message, true);
         }
-        box.innerHTML = normalizeHtml(box.innerHTML);
-        document.getElementById('btn-copy').style.display = 'inline-block';
-        setStatus('✅ Đã chuẩn hóa xong! Bấm "Copy kết quả" để dán vào Word/Zalo/Facebook.');
     }
 
     function copyBox() {
-        const box = document.getElementById('rich-input');
-        const range = document.createRange();
-        range.selectNodeContents(box);
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        sel.addRange(range);
-        document.execCommand('copy');
-        sel.removeAllRanges();
-        setStatus('✅ Đã copy vào bộ nhớ tạm! Nhấn Ctrl+V để dán.');
+        try {
+            const box = document.getElementById('rich-input');
+            const range = document.createRange();
+            range.selectNodeContents(box);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            document.execCommand('copy');
+            sel.removeAllRanges();
+            setStatus('✅ Đã copy vào bộ nhớ tạm! Nhấn Ctrl+V để dán.', false);
+        } catch (err) {
+            setStatus('❌ Không thể copy tự động: ' + err.message, true);
+        }
     }
 
     function clearAll() {
@@ -898,7 +952,7 @@ with tab2:
     components.html(one_step_html, height=345)
 
     uploaded_file = st.file_uploader(
-        "📤 Tải file Word (.docx) hoặc PDF (.pdf) để xuất 2 file Word tải về",
+        "📤 Tải file Word (.docx) hoặc PDF (.pdf)",
         type=["docx", "pdf"],
         key="fmt_upload"
     )

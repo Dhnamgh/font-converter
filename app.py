@@ -1139,8 +1139,13 @@ with tab2:
     )
     if st.button("📥 Tạo 2 file Word từ nội dung đã dán", key="fmt_paste_btn"):
         if pasted_text.strip():
-            st.session_state["fmt_docx_unicode"] = create_formatted_docx_from_text(pasted_text, mode="unicode")
-            st.session_state["fmt_docx_equation"] = create_equation_docx_from_unicode_text(pasted_text)
+            # Ép sau dấu bullet chỉ còn đúng 1 khoảng trắng thường cho cả bản Unicode và Equation
+            clean_pasted = "\n".join(
+                re.sub(r'^([•·▪\-–*])[\s\t\u00a0]+', r'• ', ln.strip())
+                for ln in pasted_text.splitlines()
+            )
+            st.session_state["fmt_docx_unicode"] = create_formatted_docx_from_text(clean_pasted, mode="unicode")
+            st.session_state["fmt_docx_equation"] = create_equation_docx_from_unicode_text(clean_pasted)
             st.session_state["fmt_base_name"] = "van_ban_chuan_hoa"
             st.session_state["fmt_html"] = build_html_from_docx_bytes(st.session_state["fmt_docx_unicode"])
             st.success("✅ Đã tạo xong 2 file Word! Bấm tải về ở ngay bên dưới.")
